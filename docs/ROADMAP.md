@@ -460,6 +460,18 @@ removes everything including the polkit policy.
       languages** — noted 2026-08-04. English-only is fine until this
       milestone; don't start it earlier, it's pure churn while the README is
       still changing every session.
+- [ ] **Fill in the real payment info in the README's "Support this project"
+      section** — noted 2026-08-04. Ko-fi link and Pix key are currently
+      placeholders (`<!-- TODO -->`), deliberately left for the user to add
+      by hand, never invented or typed in by the AI.
+- [ ] **Idea only, not a plan — research whether an X11 path is worth
+      revisiting**, e.g. the `xrandr` + `x11vnc` approach from `docs/BRIEF.md`
+      §3.5 — noted 2026-08-04. **This does not change anything today.**
+      `docs/DECISIONS.md` D1 and `AGENTS.md`'s "never write X11 code" rule
+      stand as-is; there is currently no X11 path because `krfb-virtualmonitor`
+      hard-refuses to start on X11 (verified, not guessed). If this is ever
+      pursued, it starts with reopening D1 with a real decision record, not
+      with code.
 - [ ] Tag v1.0
 
 ---
