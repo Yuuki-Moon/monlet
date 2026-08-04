@@ -456,6 +456,10 @@ removes everything including the polkit policy.
 - [ ] Every module under 200 lines — verified, not assumed
 - [ ] `docs/DECISIONS.md` complete
 - [ ] Full manual run-through from a clean machine
+- [ ] **Translate the main GitHub repo page (`README.md`) into a few other
+      languages** — noted 2026-08-04. English-only is fine until this
+      milestone; don't start it earlier, it's pure churn while the README is
+      still changing every session.
 - [ ] Tag v1.0
 
 ---
