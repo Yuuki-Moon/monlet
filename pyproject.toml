@@ -1,0 +1,71 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "monlet"
+version = "0.0.1"
+description = "Turn a phone or tablet's browser into a wireless second monitor for KDE Plasma"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+keywords = ["kde", "plasma", "wayland", "virtual-monitor", "second-screen"]
+
+# Runtime dependencies. Kept deliberately small — see docs/BRIEF.md §4.
+# Most of the real work is orchestrating external binaries via subprocess.
+dependencies = [
+  "aiohttp>=3.9",  # the small web server serving the client page (M6)
+  "segno>=1.6",    # pure-Python ASCII QR code, zero C dependencies (M7)
+]
+
+[project.optional-dependencies]
+# The tray is a SEPARATE PROCESS and the only thing allowed to import Qt.
+# Installed on demand rather than by default: PySide6 is a large download and
+# nothing needs it until M9.
+tray = ["PySide6>=6.6,<6.12"]
+
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.5",
+]
+
+[project.scripts]
+monlet = "monlet.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Yuuki-Moon/monlet"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# --------------------------------------------------------------------------
+# ruff — linter and formatter in one tool, so `make check` stays one command.
+# --------------------------------------------------------------------------
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# Deliberately a small, boring rule set. The project's top constraint is
+# readability by a beginner; a wall of lint errors teaches nothing.
+select = [
+  "E",   # pycodestyle errors
+  "F",   # pyflakes (real bugs: unused names, undefined names)
+  "I",   # import sorting
+  "UP",  # pyupgrade (modern syntax)
+  "B",   # flake8-bugbear (likely bugs)
+]
+ignore = [
+  "E501",  # line length is handled by the formatter, not the linter
+]
+
+# --------------------------------------------------------------------------
+# pytest
+# --------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# -ra shows a summary of everything that wasn't a plain pass, so skipped or
+# xfailed tests can't hide.
+addopts = "-ra --strict-markers"

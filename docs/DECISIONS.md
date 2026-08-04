@@ -1,0 +1,295 @@
+# DECISIONS.md
+
+> One entry per decision: **what was decided, why, and what was rejected.**
+>
+> This is the file that buys trust across sessions. When a future session asks
+> "why is this done the weird way?", the answer must be here — not in a lost
+> conversation.
+>
+> **Append, never rewrite.** If a decision is reversed, add a new entry that
+> supersedes the old one and mark the old one as superseded. Deleting history
+> here defeats the point.
+
+Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected · Source
+
+---
+
+## D1 — X11 support dropped entirely
+
+- **Date:** 2026-08-04 · **Status:** Settled (M1)
+- **Decision:** Target **Wayland only**. Do not write X11 code.
+- **Why:** `krfb-virtualmonitor` exits immediately on X11 with
+  `Virtual Monitors are only supported on Wayland`. This is a deliberate check
+  in the binary, not a bug or a degraded mode.
+- **Rejected:** `docs/BRIEF.md` §2 originally said "Wayland preferred; I'll use
+  X11 if it's simpler." There is no X11 path at all, so the clause is moot.
+- **Source:** `RESEARCH.md`, X11 test run. Verified by direct error message
+  (found in `journalctl --user` — the binary prints nothing to stdout/stderr).
+- **Note:** X11 could theoretically return via a completely different capture
+  mechanism (BRIEF §3.5's `xrandr` + `x11vnc`), but that is out of scope.
+
+## D2 — Path A confirmed; Path B research (Block E) cut
+
+- **Date:** 2026-08-04 · **Status:** Settled (M1)
+- **Decision:** Ship **Path A** — `krfb-virtualmonitor` → VNC → `websockify` →
+  noVNC in the browser. Video is explicitly out of scope on Path A.
+- **Why:** Measured ~15 fps: scrolling "has a low framerate but feels fine",
+  window dragging "choppy but usable". That clears the brief's own 15 fps floor
+  for the primary use case (reading code). Path A is also software all the way
+  down, which is what makes the VM requirement (D11) achievable.
+- **Rejected:** Path B (PipeWire + GStreamer). Better video, far more moving
+  parts. Not justified when video was only ever a nice-to-have.
+- **Honest caveat:** the result is **borderline, not a clean win**. It sits in
+  the ambiguous middle of BRIEF §5.7a's decision table rather than comfortably
+  above the floor. Video playback is "stuttery / unwatchable".
+- **Reopen if:** video support ever becomes a real requirement. Block E must
+  then be run before committing to Path B.
+- **Source:** `RESEARCH.md`, Wayland test run, Block D.
+
+## D3 — Cursor moved from "open risk" to scoped M6 task
+
+- **Date:** 2026-08-04 · **Status:** Root-caused, fix not yet implemented
+- **Decision:** Fix the invisible cursor by making vendored noVNC **not request
+  cursor-shape pseudo-encoding**, so the server composites the cursor into the
+  frames instead.
+- **Why:** noVNC requests cursor *shape* and renders it as a **CSS cursor**. A
+  CSS cursor only draws where a real hovering pointer exists — a touch-only
+  tablet has none, so nothing appears. libvncserver has a soft-cursor fallback
+  that composites the cursor into the framebuffer when shape is not requested.
+- **Verified:** with `gvnccapture` (which never negotiates cursor-shape), the
+  cursor **is** present in captured frames and tracks the real mouse position.
+  So the server-side path is real.
+- **NOT verified:** that noVNC itself behaves identically once modified. That is
+  an M6 task.
+- **Tradeoff accepted:** loses the pointer-*shaped* cursor (I-beam, resize
+  handles) in favour of a plain composited arrow. For a viewport-only tool that
+  is arguably correct anyway — the client cannot act on those affordances.
+- **Still open:** permanent change to vendored noVNC, or a runtime toggle?
+  Decide when M6 starts.
+- **Correction on record:** an earlier `RESEARCH.md` claimed the fix was
+  "client-side drawing from reported coordinates". **That was a guess and it was
+  wrong** — noVNC never requests cursor *position* at all. It sat in the docs
+  until actually tested. See D14.
+- **Source:** `RESEARCH.md`, "Cursor — root cause and verified fix".
+
+## D4 — `--recover` scope reduced for the common case
+
+- **Date:** 2026-08-04 · **Status:** Settled (M1), affects M3
+- **Decision:** Keep `--recover`, but stop assuming active display restoration is
+  always required.
+- **Why:** KWin tears down the virtual output on its own within ~1 second when
+  `krfb-virtualmonitor` dies — **including on `SIGKILL`**, where zero cleanup
+  code in the target runs. Display state was byte-identical to baseline
+  afterwards.
+- **Still needed for:** orphaned `websockify`, a stuck daemon, a corrupt or
+  partially-written snapshot file. **None of those have been tested** — they
+  need M3's code to exist before they can be broken on purpose.
+- **Source:** `RESEARCH.md`, Block F.
+
+## D5 — Signal `krfb-virtualmonitor` with SIGTERM, never SIGINT
+
+- **Date:** 2026-08-04 · **Status:** Settled (M1), affects M3/M4/M5
+- **Decision:** Normal stop uses **SIGTERM**.
+- **Why:** `SIGINT` is explicitly ignored — confirmed via the `SigIgn` bitmap in
+  `/proc/<pid>/status`. `kill -INT` had zero effect. Both `SIGTERM` and
+  `SIGKILL` work and both result in full cleanup.
+- **Caveat:** tested on a detached/backgrounded process. A real terminal's
+  Ctrl+C might behave differently via the terminal driver; not fully isolated.
+- **Source:** `RESEARCH.md`, Block C.
+
+## D6 — Harness is opencode, not Claude Code
+
+- **Date:** 2026-08-04 · **Status:** Settled
+- **Decision:** The model is Claude; the **harness is opencode**. Use
+  `AGENTS.md`, `.opencode/plugins/*.ts`, and `.opencode/skills/*/SKILL.md`.
+- **Why:** BRIEF §6 was originally written for `CLAUDE.md`, `.claude/rules/`,
+  and `.claude/settings.json` hooks. Leaving it wrong would have fed every
+  future session bad instructions about its own tooling. §6 has been rewritten.
+- **Consequence:** the pre-M2 `START-HERE.md` was deleted rather than moved — it
+  referenced `/rewind`, `/btw`, `/rename` and `claude --resume`, none of which
+  exist here. Its still-useful parts are in `docs/SESSION-PROMPTS.md`.
+
+## D7 — Security: the raw VNC port must be firewalled (M6 requirement)
+
+- **Date:** 2026-08-04 · **Status:** Settled, **not yet implemented**
+- **Decision:** M6 must ensure the raw VNC port is reachable only from
+  `localhost`, or firewall it explicitly. **This is a requirement, not polish.**
+- **Why:** `krfb-virtualmonitor` has **no bind-address option** (checked
+  `--help-all`: only `--port` exists). `ss -tlnp` confirms it listens on
+  `0.0.0.0` and `[::]`. The raw VNC port is therefore reachable from the whole
+  LAN, protected only by an 8-char-capped VNC password — **completely bypassing
+  the app's PIN/token auth**, which only guards the noVNC web page.
+- **During M1 testing this was safe only by accident** (ufw happened to block it).
+- **Source:** `RESEARCH.md`, Surprises.
+
+## D8 — VNC password is an internal implementation detail
+
+- **Date:** 2026-08-04 · **Status:** Settled, affects M6
+- **Decision:** Generate the VNC password randomly, never show it to the user,
+  never let it resemble the user-facing PIN.
+- **Why:** VNC passwords are **silently capped at 8 characters** — libvncserver's
+  classic auth is DES-based and truncates longer passwords with no error. It is
+  inherently weak and must not be confused with the app's own PIN/device-token
+  layer (BRIEF §5.6), which is a different secret with different strength.
+- **Source:** `RESEARCH.md`, Surprises.
+
+## D9 — Language: Python
+
+- **Date:** 2026-08-04 · **Status:** Settled (M2)
+- **Decision:** Python 3.11+, per the brief's original recommendation.
+- **Why:** maintainability by a self-described beginner is the project's top
+  constraint. Nearly all the real work is orchestrating existing binaries, which
+  `subprocess` expresses clearly.
+- **Accepted downside:** not a single static binary, so packaging is more work.
+- **Measured environment:** Python 3.14.6, with **PEP 668 active**
+  (`EXTERNALLY-MANAGED` present) — a venv is mandatory, not optional.
+
+## D10 — Dependencies via `.venv` + `pip`, not system packages
+
+- **Date:** 2026-08-04 · **Status:** Settled (M2)
+- **Decision:** One `.venv` with pinned `pip` dependencies.
+- **Why:** PEP 668 already makes this close to mandatory on the dev machine, and
+  the project targets three distro families whose package names, versions and
+  availability all differ — already proven by `segno` being **absent from Arch's
+  repos entirely**. A venv behaves identically everywhere.
+- **Rejected:** system packages (inconsistent across distros), `pipx`/`uv` (extra
+  tooling to install and explain for no gain here).
+
+## D11 — QR library: `segno`
+
+- **Date:** 2026-08-04 · **Status:** Settled (M2)
+- **Decision:** `segno`.
+- **Why:** pure Python, zero C dependencies, renders ASCII QR directly in the
+  terminal. Being missing from Arch's repos stops mattering once a venv is the
+  plan.
+- **Rejected:** shelling out to `qrencode`. It is already installed system-wide,
+  but it would add an **external binary** for M8's bootstrapper to track per
+  distro, to solve a problem `segno` solves with nothing extra.
+
+## D12 — Tray toolkit: PySide6, not PyQt6
+
+- **Date:** 2026-08-04 · **Status:** Settled (M2), used in M9
+- **Decision:** **PySide6**.
+- **Why:** functionally equivalent to PyQt6 for a tray icon and menu; both are
+  already installed on the dev machine. The deciding factor is **licence** —
+  PySide6 is Qt's own LGPL binding, PyQt6 is Riverbank's GPL/commercial dual
+  licence. PySide6 avoids forcing the project's licence via the tray dependency.
+- **Watch item:** PySide6 6.11.1 declares `requires_python <3.15,>=3.10`. The
+  dev machine runs 3.14.6 — one minor release from the ceiling. A distro bump to
+  Python 3.15 will break tray installs until Qt ships support. Pin and re-check
+  at M9.
+
+## D13 — Project licence: GPL-3.0-or-later
+
+- **Date:** 2026-08-04 · **Status:** Settled (M2)
+- **Decision:** **GPL-3.0-or-later**, full FSF text in `/LICENSE`
+  (sha256 `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986`).
+- **Why:** the stated requirements were "free, anyone can modify, and if you use
+  it you must use the same licence" — that is **strong copyleft**, which is the
+  GPL family. `-or-later` avoids being stranded if GPL-4 ever arrives.
+- **Compatibility verified** against every dependency before choosing:
+
+  | Component | Licence | How used | Compatible |
+  |---|---|---|---|
+  | noVNC | MPL-2.0 | vendored **and modified** (D3) | Yes |
+  | websockify | LGPL-3.0-or-later | subprocess | Yes |
+  | krfb / krfb-virtualmonitor | LGPL-2.0-or-later | subprocess | Yes |
+  | libkscreen / kscreen-doctor | LGPL (KDE) | subprocess | Yes |
+  | PySide6 | LGPL-3.0 | imported (tray) | Yes |
+  | segno, aiohttp, pytest, ruff | MIT / Apache-ish | imported | Yes |
+
+- **The one that needed real checking was noVNC**, because M6 modifies it.
+  MPL-2.0 allows relicensing a combined work under a "Secondary License"
+  (which includes GPL) **unless** files carry the Exhibit B "Incompatible With
+  Secondary Licenses" notice. Every `.js` under `/usr/share/webapps/novnc/` was
+  grepped: **no file carries that notice** — the only match is the boilerplate
+  inside the licence text itself. GPL-3.0 is therefore clear.
+- **⚠️ Binding consequence for contributors:** MPL-2.0 is **file-level**
+  copyleft and it survives. Vendored noVNC files stay MPL-2.0 inside this GPL
+  project, and the M6 cursor modifications to `rfb.js` must **keep the MPL
+  header** and be published under MPL-2.0. **Do not strip licence headers from
+  vendored files.**
+- **Rejected:** AGPL-3.0-or-later. It closes the "used over a network without
+  distribution" gap, which superficially fits a tool that serves a web page.
+  Rejected because the network user here is the owner's own tablet on their own
+  LAN, and AGPL deters contributors and some distro packagers for no real gain.
+  MIT/Apache were never candidates — permissive licences fail the "derivatives
+  must stay free" requirement.
+
+## D14 — Wrong facts on disk get corrected in place, out loud
+
+- **Date:** 2026-08-04 · **Status:** Standing policy
+- **Decision:** When something already written down turns out to be wrong,
+  **correct the file and say so explicitly** — do not silently patch it.
+- **Why:** this has already happened once. A plausible-sounding but unverified
+  claim about the cursor fix (D3) sat in `RESEARCH.md` until it was actually
+  tested. **Wrong facts on disk are worse than no facts, because the next
+  session trusts them.**
+- **Also applies to the AI's own claims mid-session.** Three risks raised during
+  M2 planning (aiohttp lacking Python 3.14 wheels; PySide6 lacking 3.14 support;
+  the file-size guard being unable to block writes) were **checked and found
+  wrong**, and were corrected before any code was written.
+
+## D15 — PII scrubbed before the first commit
+
+- **Date:** 2026-08-04 · **Status:** Done (M2)
+- **Decision:** Scrub machine-identifying information from `RESEARCH.md` and
+  `docs/m1/research-checklist.md` **before commit #1**, and enforce it
+  afterwards with `.opencode/plugins/privacy-guard.ts`.
+- **Why:** git history is permanent, and a private repo that later goes public
+  exposes its whole history at once. `docs/BRIEF.md` §6.9 forbids rewriting
+  history on `main`, so the only safe moment was before the first commit.
+- **Scrubbed:** LAN IP → `192.168.X.X`; `/home/<user>` → `~`; hostname →
+  `cachyos-desktop`; test VNC password → `CHANGEME` (kept at exactly 8 chars so
+  the D8 finding still reads correctly).
+- **Kept deliberately:** distro, Plasma version, GPU model, package names — all
+  load-bearing technical facts with no privacy value.
+- **Root cause addressed:** `docs/m1/pre-flight-research.sh` **generated** the
+  leak (it writes hostname, LAN IP and `$HOME` into its output). It now carries
+  a prominent scrub warning, because M10 will run it again on a second machine.
+- **Git identity:** repo-local `user.name` is set to `Yuuki-Moon` rather than
+  the global real name; the email was already a GitHub noreply address.
+
+## D16 — Display and capture seams are NOT created in M2
+
+- **Date:** 2026-08-04 · **Status:** Settled (M2)
+- **Decision:** `src/monlet/display/` and `src/monlet/capture/` are **not**
+  created during M2. Display structure lands in M4, capture in M6.
+- **Why:** `docs/ROADMAP.md` assigns them to those milestones. Creating them now
+  would invent scope, and empty stubs that look like working code are exactly
+  what BRIEF §5.11 rule 3 forbids ("a stub containing speculative logic is worse
+  than no stub").
+- **Note:** BRIEF Phase 2b is vaguer than the roadmap here and could be read as
+  requiring them in M2. **The roadmap wins.** Flagged rather than resolved
+  silently.
+
+## D17 — Upcycling an old device is a named, first-class use case
+
+- **Date:** 2026-08-04 · **Status:** Settled (M2). Adds no new scope.
+- **Decision:** Treat "**give an old tablet or phone a permanent second life as
+  a dedicated wireless second screen**" as an explicitly named use case, ranking
+  just behind "reading code / docs on a second screen".
+- **Why it matters:** it is the case where this project's existing constraints
+  turn from limitations into advantages. A device too slow to be a usable tablet
+  is still perfectly capable of decoding a stream in a browser and displaying a
+  static terminal, propped on a charger indefinitely.
+- **It does not add requirements — it explains several that already exist:**
+
+  | Existing requirement | Why upcycling depends on it |
+  |---|---|
+  | Browser client, nothing installed (BRIEF §1) | Old devices often cannot run current app-store builds, or are stuck on an OS nobody targets any more. A browser does not age out. **This is the strongest argument against the KDE Connect approach.** |
+  | Stable URL and port across restarts (§5.9) | Bookmark it once on the old device and never touch it again. |
+  | Remembered device, no QR/PIN (§5.6) | An always-on screen must not demand a pairing ritual after every PC restart. |
+  | Screen Wake Lock (§5.9) | An old tablet dimming every 30 seconds makes a second monitor useless. |
+  | 15 fps floor (§5.7a) | Old hardware will sit near the floor, not the goal. The floor was set correctly. |
+  | One remembered device at a time (§5.6) | A dedicated device *is* "the last device used", permanently. The simple model fits exactly. |
+
+- **What it does NOT justify building:** no device profiles, no per-device
+  settings, no "kiosk mode", no low-power stream variant. Those are speculative
+  generality (BRIEF §5.11) unless a real need appears. The use case is satisfied
+  entirely by requirements already on the list.
+- **Watch item for M6/M7:** old devices run old browsers. Screen Wake Lock and
+  parts of noVNC may be unavailable on a sufficiently old client. **Untested and
+  unknown** — degrade gracefully rather than failing hard, and do not assume a
+  current browser. Worth testing against the oldest device actually available
+  before v1.0.

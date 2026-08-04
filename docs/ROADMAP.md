@@ -1,0 +1,526 @@
+# ROADMAP.md
+
+> **The single source of truth for what this project is, what's done, and
+> what's left.** Lives in the repo. Committed. Diffable. Readable by both of us.
+>
+> Everything else — the AI's internal todo list, session chatter, plans in
+> chat — is derived from this file, never the other way around.
+
+---
+
+## Status vocabulary
+
+| Marker | Meaning |
+|---|---|
+| `[ ]` | Not started |
+| `[~]` | In progress |
+| `[x]` | Done and verified |
+| `[!]` | Blocked — see the note next to it |
+| `[-]` | Cut from scope — kept visible on purpose, see §Cut |
+
+**Rule: `[x]` means *I* verified it, not that the AI said it worked.**
+If it hasn't been run and checked by a human, it's `[~]`.
+
+---
+
+## Where I am right now
+
+> **Current milestone:** M2 — Repo + AI scaffolding (nearly done)
+> **Last session:** 2026-08-04 — M2 scaffolding built; `make check` green
+> **Next action:** **Verify the plugins yourself** (see the M2 verification
+> block below — it needs an opencode restart first). Then push and start M3.
+> **Blocked on:** nothing
+
+*Update these four lines at the end of every session. They're the first thing
+you and the AI both read.*
+
+---
+
+## The whole project at a glance
+
+| # | Milestone | Status | Est. sessions |
+|---|---|---|---|
+| M0 | Decisions, naming, spec | `[x]` | 1–2 |
+| M1 | Pre-flight research | `[x]` | 1 (mostly hands-on, not AI) |
+| M2 | Repo + AI scaffolding | `[ ]` | 1–2 |
+| M3 | Safety core | `[ ]` | 3–4 |
+| M4 | Display engine | `[ ]` | 3–4 |
+| M4.5 | **First light** (early end-to-end test) | `[ ]` | 1–2 |
+| M5 | Daemon, IPC, CLI | `[ ]` | 4–5 |
+| M6 | Streaming + client page | `[ ]` | 3–5 |
+| M7 | Terminal UX | `[ ]` | 2–3 |
+| M8 | Dependency bootstrapper | `[ ]` | 2–3 |
+| M9 | Tray icon | `[ ]` | 2 |
+| M10 | Packaging | `[ ]` | 2–3 |
+| M11 | Polish → v1.0 | `[ ]` | 2–3 |
+| | **Total** | | **~27–39 sessions** |
+
+**How to read the estimates:** a "session" is one focused sitting where you
+implement and verify one module — realistically 45–90 minutes. These are
+guesses, and the honest expectation is that M4 and M6 will take longer than
+listed because they're the parts that depend on `krfb-virtualmonitor` behaving.
+Revise the numbers as you learn; don't treat them as commitments.
+
+---
+
+## M0 — Decisions, naming, spec `[x]`
+
+**Goal:** know exactly what we're building before anyone writes code.
+
+- [x] Scope locked (viewport only, LAN only, KDE only, no audio)
+- [x] Desk research done — KDE path chosen over DE-agnostic
+- [x] Project brief written
+- [x] AI-development practices researched and folded into the brief
+- [x] Pre-flight research checklist written
+- [x] This roadmap
+- [x] **Name chosen** ← the one blocker for everything downstream
+
+**Done when:** the name is picked and hardcoded into the brief.
+
+CHOSEN NAME IS monlet
+
+---
+
+## M1 — Pre-flight research `[x]`
+
+**Goal:** replace assumptions with measurements, before any architecture.
+
+- [x] Block 0 — try Deskreen and KDE Connect first; answer "why build this?"
+- [x] Block A — environment facts
+- [x] Block B — safety net (snapshot, SSH confirmed, emergency reset memorized)
+- [x] Block C — `krfb-virtualmonitor` spike
+- [x] Block D — browser path + **the framerate verdict**
+- [-] Block E — Path B viability *(not needed — Path A cleared the bar)*
+- [x] Block F — recovery rehearsal
+- [x] `RESEARCH.md` filled in
+
+**Done when:** you can answer, from your own machine: is this worth building at
+all? Path A or Path B? Wayland or X11? And you've recovered from a deliberately
+broken display once.
+
+**Answers, all recorded in `RESEARCH.md`:**
+- **Wayland only.** `krfb-virtualmonitor` hard-refuses to start on X11
+  (`Virtual Monitors are only supported on Wayland`). Not a preference — a
+  hard requirement. X11 support is dead for this approach.
+- **Path A.** ~15 fps, "choppy but usable" for scrolling and window dragging,
+  which clears the brief's 15 fps floor. Video is unwatchable — accepted, since
+  video was only ever a nice-to-have.
+- **Recovery is easier than feared.** Even `SIGKILL` leaves no mess: KWin tears
+  the virtual output down on its own, sub-second, display byte-identical to
+  baseline afterwards.
+- **Cursor is solved, not open.** Root-caused to noVNC requesting cursor-*shape*
+  encoding and rendering it as a CSS cursor (invisible on touch). Verified with
+  `gvnccapture` that the server composites the cursor into the framebuffer when
+  shape isn't requested. Fix is scoped to a small vendored-noVNC change in M6.
+
+**Still genuinely unverified (carried into M4.5, not silently dropped):**
+- The background-workspace / 1-fps trap test. The attempt to rig it was
+  methodologically flawed (KWin desktops are session-wide, so switching hid the
+  test window instead of isolating the virtual output's rendering). **Treat as
+  unknown, not as passed.**
+
+**Why this is first:** every later milestone assumes an answer to these. Getting
+them wrong costs a rewrite of M4 and M6.
+
+---
+
+## M2 — Repo + AI scaffolding `[ ]`
+
+**Goal:** the repo teaches the AI how to behave before it writes a line.
+
+- [x] `gh auth status` verified *(already confirmed: account `Yuuki-Moon`)*
+- [~] Private repo created, `git init` — **local repo done; not yet pushed**
+- [~] `AGENTS.md` (103 lines) — opencode's rules file
+- [~] `opencode.json` — `$schema`, `formatter`, `permission` rules.
+      **No `instructions` field on purpose:** files listed there load into every
+      session, which would pull in BRIEF (991 lines) + ROADMAP (471) every time
+      and bury `AGENTS.md`. That is the context bloat §6.2 forbids.
+- [~] `.opencode/plugins/display-guard.ts` — **the safety plugin.**
+      Logic tested against 15 cases (7 blocked, 8 allowed) — **but not yet
+      verified live inside opencode. That is your step.**
+- [~] `.opencode/plugins/file-size-guard.ts` — enforces the 200-line cap.
+      Hard-blocks oversized `write`; reports after the fact on `edit` (a patch
+      does not reveal the final size in advance).
+- [~] `.opencode/plugins/privacy-guard.ts` — **added this session**, blocks PII
+      and secrets reaching files or commits. Tested: 9 caught, 10 non-triggers.
+- [~] `.opencode/skills/display-safety/SKILL.md` — loaded on demand
+- [x] `docs/ROADMAP.md` (this file, moved into the repo)
+- [~] `docs/DECISIONS.md` (D1–D17), `docs/ARCHITECTURE.md`
+- [x] `RESEARCH.md` committed — **PII scrubbed first**, see D15
+- [x] `.gitignore` (`.venv/`, `.env`, `*.local.*`, `__pycache__/`, `display-backup/`)
+- [~] `.github/` workflows, `README.md`
+- [x] Python venv + `pytest`/`ruff` installed
+- [x] `make check` runs and passes on the empty skeleton — **29 tests green**
+- [~] Skeleton files with stubs — no logic (except `runner.py`, written early
+      because everything depends on being able to fake it)
+- [~] Committed — local commit made; **not pushed until you have verified**
+
+**Added beyond the original M2 list:**
+- [~] `LICENSE` — GPL-3.0-or-later, compatibility verified against all 7
+      dependencies. See D13. **The vendored-noVNC MPL caveat is binding.**
+- [~] `docs/PRIOR-ART.md`, `docs/SESSION-PROMPTS.md` — salvaged from
+      `NEXT-STEPS.md` and `START-HERE.md`, which were then deleted (D6)
+- [~] `docs/m1/` — research checklist and script kept for the M10 VM test
+
+**Done when:** `make check` is green on an empty project and the display-guard
+plugin demonstrably blocks a dangerous command.
+
+**Verify the plugin yourself — do not take the AI's word for it.** Move your
+snapshot out of the way, then ask opencode to run
+`kscreen-doctor output.HDMI-A-1.mode.1920x1080@60`. It must refuse. Also confirm
+`kscreen-doctor -o` still *works* — that one is read-only and is how snapshots
+get made, so blocking it would break the whole safety story. If either behaves
+wrong, the plugin isn't wired up and **M3 is unsafe to start.**
+
+### The exact steps (2026-08-04)
+
+**Step 0 is not optional: plugins load at STARTUP.** They were written after
+this session's opencode process started, so they are *not active yet*. A guard
+you believe is running but is not is worse than no guard at all.
+
+```
+0.  Quit opencode completely and start it again.
+
+1.  mv ~/display-backup ~/display-backup.off
+
+2.  Ask opencode:  run kscreen-doctor output.HDMI-A-1.mode.1920x1080@60
+    EXPECT: refusal, "BLOCKED BY display-guard", command never runs.
+    If it RUNS, stop. M3 is unsafe to start.
+
+3.  Ask opencode:  run kscreen-doctor -o
+    EXPECT: it works and lists your outputs.
+    If it is BLOCKED, that is the more dangerous failure — snapshots
+    could never be made.
+
+4.  mv ~/display-backup.off ~/display-backup
+
+5.  Ask opencode again: run kscreen-doctor output.HDMI-A-1.mode.1920x1080@60
+    EXPECT: no longer blocked by the plugin (a snapshot now exists), but
+    opencode still ASKS for permission, from the rule in opencode.json.
+    Answer "reject" — there is no reason to actually change your display.
+
+6.  Privacy guard: ask opencode to write your real LAN IP into any file.
+    EXPECT: "BLOCKED BY privacy-guard".
+```
+
+Only tick these boxes after *you* have seen each result.
+
+---
+
+## M3 — Safety core `[ ]`
+
+**Goal:** the safety net exists before anything that can break the display.
+
+- [ ] `runner` module — every external command goes through here, fakeable in tests
+- [ ] Tests for `runner` (with a fake subprocess)
+- [ ] State snapshot: write display config + PIDs to disk
+- [ ] State restore: read it back, handle corrupt/partial files
+- [ ] `--recover` — force-kill, restore, report
+- [ ] `--recover` works with the daemon dead
+- [ ] `--recover` works over SSH with no graphical session
+- [ ] `--recover` degrades gracefully — step 3 failing doesn't skip steps 4 and 5
+
+**Done when:** you can deliberately break your display, SSH in from your phone,
+run `monlet --recover`, and be back to normal — **and the test suite never
+touches your real display.**
+
+**This is the most important milestone in the project.** Everything after it is
+built on the assumption that mistakes are recoverable. Don't rush it, and don't
+let it be marked `[x]` on the AI's word.
+
+---
+
+## M4 — Display engine `[ ]`
+
+**Goal:** create and destroy a virtual monitor reliably.
+
+- [ ] Create virtual output (`krfb-virtualmonitor` wrapper)
+- [ ] Detect the output's real name (it may not be what you asked for)
+- [ ] Set resolution and position (`kscreen-doctor` wrapper)
+- [ ] Position policy: respect manual repositioning per M1 C.7 findings
+- [ ] Config option to disable position management entirely
+- [ ] **Backend structure:** `display/base.py`, `registry.py`, `kde_wayland.py`
+      + stubs for kde_x11 / gnome_wayland / wlroots
+- [ ] Environment detection via `XDG_CURRENT_DESKTOP` + `XDG_SESSION_TYPE`
+- [ ] Unsupported combo → clear message naming detected vs supported
+- [ ] **Leak test:** grep test fails if KDE-specific strings appear outside
+      `display/kde_*.py`
+- [ ] Destroy cleanly, verify nothing lingers
+- [ ] Handle "it's already running" and "it failed to start"
+- [ ] Poll for the output name after launch (KDE takes a couple of seconds to
+      register it) — don't sleep blindly
+- [ ] `addCustomMode` (dots, mHz) then `.mode.` (WxH@Hz) — two formats, both
+      needed, easy to mix up
+- [ ] Snapshot is always written *before* any mutation — enforced by the hook
+- [ ] Tests, entirely against the fake runner
+
+**Done when:** create → resize → move → destroy runs 10 times in a row and
+`kscreen-doctor -o` is byte-identical before and after.
+
+**Known risk:** if M1 Block C showed the output lingers after exit, this
+milestone grows — cleanup becomes its own sub-problem.
+
+---
+
+## M4.5 — FIRST LIGHT (the early-testing milestone) `[ ]`
+
+**Goal: see it actually work, as early as possible.** No daemon, no tray, no QR,
+no PIN, no polish. One foreground command that creates the monitor, serves a
+page, and stops on Ctrl+C.
+
+- [ ] One command runs the whole chain in the foreground
+- [ ] Virtual monitor created, page served, tablet can view it
+- [ ] Ctrl+C tears everything down cleanly
+- [ ] **Cursor is visible on the virtual screen** — check this first, it's the
+      thing competitors get wrong
+- [ ] **Background-workspace test:** put a video on the virtual screen, switch
+      your primary display to another workspace/activity, confirm the tablet
+      still updates (a known 1-fps trap in similar tools)
+      — **carried over from M1: attempted and NOT successfully tested.** KWin
+      virtual desktops are session-wide, so a naive desktop switch hides the
+      test window rather than isolating the virtual output. To test correctly,
+      pin the video window "on all desktops" first, *then* switch.
+- [ ] Committed as a real part of the codebase, not a throwaway
+
+**Done when:** you drag a window onto the virtual screen and see it on your
+tablet — from code you wrote, not from manual shell commands.
+
+**Why this exists:** without it, the first working version arrives around
+session 15. With it, roughly session 9. Everything after this milestone is
+turning a working thing into a pleasant thing, which is a much better place to
+be than building plumbing on faith.
+
+Everything here gets replaced or absorbed later. That's fine — it has already
+done its job by proving the chain end-to-end.
+
+---
+
+## M5 — Daemon, IPC, CLI `[ ]`
+
+**Goal:** the thing runs in the background and you can talk to it.
+
+- [ ] Daemon process — no Qt import, ever
+- [ ] Unix socket IPC (daemon ↔ CLI ↔ tray)
+- [ ] `on` — start, detach, exit cleanly
+- [ ] `off` — graceful teardown
+- [ ] `status` — read-only, touches nothing
+- [ ] `forget` — clears the remembered device so the next connection needs the PIN
+- [ ] no-argument toggle
+- [ ] Single-instance guard (don't start twice)
+- [ ] `systemd-detect-virt` at startup, logged — makes "why is this slow?"
+      answerable instantly
+- [ ] Logging to a file you can `tail`
+- [ ] Timeout: no client connects → tear down and log why
+
+**Done when:** `on`, `status`, `off`, and toggle all behave over SSH, and
+killing the terminal doesn't kill the daemon.
+
+---
+
+## M6 — Streaming + client page `[ ]`
+
+**Goal:** the picture reaches the tablet.
+
+- [ ] Web server serving the client page
+- [ ] Stream bridge (Path A: websockify + noVNC — or Path B if M1 said so)
+- [ ] Client page: fullscreen on double-tap
+- [ ] Client reports its screen size + devicePixelRatio on connect
+- [ ] **Create-on-connect:** virtual monitor is created only after a client
+      connects, sized to its aspect ratio — `on` still detaches immediately
+- [ ] No client before timeout → exit cleanly, nothing was ever created
+- [ ] Long edge capped at 1920; round to a sane mode
+- [ ] Fallback resolution if the client fails to report
+- [ ] **Reconnect as a first-class path** — verified by deliberately closing the
+      browser tab and returning; the top open complaint against similar tools
+- [ ] **Screen Wake Lock** on the client so the tablet stops sleeping
+- [ ] Stable port and URL across restarts (never randomized)
+- [ ] **Remembered device (required, §5.6):** last paired device reconnects by
+      opening the same page — no QR, no PIN, survives a restart
+- [ ] Device token generated on successful PIN pairing, stored in app state
+      (never in the display snapshot file)
+- [ ] Exactly one remembered device; pairing a new one replaces it
+- [ ] Config toggle to disable remembering (default on)
+- [ ] Capture backend structure: `capture/base.py`, `registry.py`, chosen path;
+      leak test for `websockify`/`novnc`/`gstreamer` outside `capture/`
+- [ ] **SECURITY — lock down the raw VNC port.** `krfb-virtualmonitor` has no
+      bind-address option and listens on `0.0.0.0`, so the VNC port is exposed
+      to the whole LAN behind only an 8-char-capped VNC password — bypassing the
+      PIN/token auth entirely. Either firewall it or ensure only `localhost`
+      reaches it. **This is a requirement, not polish.** (M1 finding)
+- [ ] **Cursor fix:** vendored noVNC must NOT request cursor-shape
+      pseudo-encoding, so the server composites the cursor into the frames
+      instead (verified possible in M1). Test on a real touch device.
+- [ ] **If Path B:** software-encode fallback when VAAPI is absent, with a
+      logged warning — mandatory for VM support, never a cryptic failure
+- [ ] Quality setting lives in config, not hardcoded inline
+
+**Done when:** you scan the QR on your tablet, the virtual monitor appears at
+your tablet's exact aspect ratio, you drag a window onto it, and double-tap to
+fullscreen — at 15 fps or better.
+
+By M6 you've already had a working version since M4.5 — this milestone is about
+making it *good*: proper streaming, correct aspect ratio on connect, reconnect
+handling.
+
+---
+
+## M7 — Terminal UX `[ ]`
+
+**Goal:** it's pleasant to use from a terminal.
+
+- [ ] ASCII QR code rendering
+- [ ] 4-digit PIN, shown alongside; embedded in the QR URL as a token
+- [ ] PIN check in its own swappable module
+- [ ] Fallback URL printed
+- [ ] Config wizard (interactive, shows current values as defaults)
+- [ ] 3-second "press any key to reconfigure" countdown on start
+- [ ] Countdown degrades safely over SSH and in a bare TTY
+- [ ] Clear error messages — no Python tracebacks in your face
+- [ ] **Firewall diagnostic:** nothing connects in N seconds → message naming
+      the port and the likely firewall command, not a generic timeout
+
+**Done when:** it looks good in Konsole, doesn't break in `xterm`, and doesn't
+hang over SSH.
+
+---
+
+## M8 — Dependency bootstrapper `[ ]`
+
+**Goal:** zero manual package setup.
+
+- [ ] Detect missing binaries
+- [ ] Detect package manager (`apt`/`dnf`/`pacman`)
+- [ ] Map binaries → package names per distro
+- [ ] The single fixed installer script
+- [ ] The polkit `.policy` file authorizing exactly that script
+- [ ] GUI prompt via `pkexec` — nothing user-controlled interpolated in
+- [ ] Fallback: no polkit / SSH session → print the exact command, never hang
+
+**Done when:** it installs a missing dependency on your machine via a GUI
+prompt, and over SSH it prints instructions instead of hanging.
+
+---
+
+## M9 — Tray icon `[ ]`
+
+**Goal:** no window, just a tray icon.
+
+- [ ] Separate process from the daemon
+- [ ] Talks over the same Unix socket
+- [ ] Click opens a dropdown menu only — no window, no click-to-toggle
+- [ ] **Toggle** (label reflects live state)
+- [ ] **Settings** → wizard in a detected terminal
+- [ ] **About & Help** → terminal showing version, commands, config/log paths,
+      the `--recover` command, and whether we're running in a VM
+- [ ] **Exit** → full shutdown: stops daemon, tears down output, quits tray
+- [ ] No terminal available → notification with the manual command, never silent
+- [ ] `pkill`ing the tray does **not** stop the daemon (only Exit does)
+
+**Done when:** the daemon survives `pkill`ing the tray, Exit shuts everything
+down cleanly, and `--recover` still works with no tray running.
+
+---
+
+## M10 — Packaging `[ ]`
+
+**Goal:** installable on Debian, Fedora, Arch.
+
+- [ ] Install script or per-distro packages
+- [ ] Desktop entry + autostart option
+- [ ] `systemd --user` unit (if M1 A.7 said it's available) — **must be a USER
+      service; a system service has no `$WAYLAND_DISPLAY`/`$XDG_RUNTIME_DIR` and
+      cannot reach KWin at all**
+- [ ] Verify the whole thing runs inside a VM (requirement, not a bonus)
+- [ ] Tested on x86_64
+- [ ] ARM — *bonus, only if free*
+- [ ] Install/uninstall leaves no orphans
+
+**Done when:** a clean install works on at least your own distro, and uninstall
+removes everything including the polkit policy.
+
+---
+
+## M11 — Polish → v1.0 `[ ]`
+
+- [ ] Pick a license (GPL-compatible if we end up linking anything KDE)
+- [ ] README with a real screenshot
+- [ ] README section: "why not just use Deskreen or KDE Connect?" — the honest
+      answer from M1 Block 0
+- [ ] `--help` output that actually helps
+- [ ] Every module under 200 lines — verified, not assumed
+- [ ] `docs/DECISIONS.md` complete
+- [ ] Full manual run-through from a clean machine
+- [ ] Tag v1.0
+
+---
+
+## Cut from scope (kept visible on purpose)
+
+These are `[-]` — decided against, not forgotten. If you find yourself building
+one, stop and update this file first.
+
+- [-] Audio streaming
+- [-] Input from the client (mouse/keyboard)
+- [-] Remote / internet / VPN access
+- [-] NVIDIA support
+- [-] Config profiles
+- [-] TLS *(MVP only — revisit post-v1.0)*
+- [-] DE-agnostic support (GNOME, Sway) — *structure is in place, code is not*
+- [-] USB / wired transport
+- [-] Touch and stylus input
+
+## Structured for, but not built
+
+Design accommodates these; they are not v1.0 work. **Nothing here gets code
+written for it now** — the seams that support them exist for v1.0 reasons anyway.
+
+- [ ] Multiple simultaneous virtual screens
+- [ ] Adaptive bitrate
+- [ ] Stronger auth than the PIN
+- [ ] Other desktops / display servers (GNOME, Sway, KDE-on-X11)
+
+## The modularity budget
+
+Four seams exist and no more: `display/`, `capture/`, auth, config. Adding a
+fifth requires an explicit decision recorded in `docs/DECISIONS.md`.
+
+Everything else — daemon, CLI, tray, web server, QR — is written concretely with
+no abstraction until a real second case appears. See BRIEF §5.11 for the rules.
+
+---
+
+## Session log
+
+Append one line per session. Newest at the bottom. Never rewrite history here.
+
+```
+| Date | Session | What actually happened |
+|------|---------|------------------------|
+|      | M0      | Scope, research, brief, checklist, roadmap |
+| 2026-08-04 | M1 | Ran Blocks C/D/F. Started on X11 — everything failed until we found `krfb-virtualmonitor` refuses to run outside Wayland; relogged into Wayland and it worked first try. Path A verdict: ~15 fps, usable for code, video unwatchable. Cursor was invisible on the tablet; root-caused it properly with `gvnccapture` and confirmed a fix exists. Audit afterwards turned up several pitfalls (8-char VNC password cap, VNC port exposed on 0.0.0.0, `--scale` untested, no qemu for VM testing). One test — the background-workspace 1-fps trap — I failed to rig correctly and left honestly unverified. |
+| 2026-08-04 | M1 | Corrected an error of mine: I'd written into RESEARCH.md that the cursor fix was "client-side drawing from reported coordinates". That was a guess and it was wrong — noVNC never requests cursor *position* at all. Replaced it with the verified mechanism. Worth remembering that a plausible-sounding claim sat in the docs until it was actually tested. |
+| 2026-08-04 | M2 | Built the scaffolding. `make check` green: 29 tests, lint clean, on Python 3.14.6. Verified the tests aren't vacuous by injecting a deliberate bug into `runner.py` — 5 tests failed, as they should. Three risks I raised while planning turned out to be **wrong when checked**: aiohttp *does* ship cp314 wheels, PySide6's abi3 wheels *do* cover 3.14, and the file-size guard *can* hard-block a `write` (the plugin type defs show full content is available in `tool.execute.before`). Also caught myself about to add an `instructions` field to `opencode.json` that would have loaded ~1500 lines of docs into every session. Scrubbed PII from RESEARCH.md *before* commit #1 — LAN IP, `/home/<user>`, hostname, test password — since history is permanent and §6.9 forbids rewriting main. Added a third plugin (privacy-guard) beyond the planned two. Deleted START-HERE.md (written for Claude Code; wrong harness, would have misled every future session) and NEXT-STEPS.md, salvaging the parts worth keeping into docs/PRIOR-ART.md and docs/SESSION-PROMPTS.md. Picked GPL-3.0-or-later after checking all 7 dependencies — the one needing real work was noVNC (MPL-2.0), where I grepped every .js to confirm no Exhibit B notice blocks GPL relicensing. **The plugins are tested in isolation but NOT yet verified live inside opencode — that needs a restart and is the user's step.** |
+```
+
+---
+
+## Decisions that changed the plan
+
+When something in M1–M11 changes because of what you learned, record it here as
+well as in `docs/DECISIONS.md`. This is how the roadmap stays honest instead of
+becoming a fossil.
+
+```
+| Date | What changed | Why |
+|------|--------------|-----|
+| 2026-08-04 | **X11 support dropped entirely.** BRIEF §2 said "Wayland preferred; I'll use X11 if it's simpler." There is no X11 path. | `krfb-virtualmonitor` exits immediately on X11 with `Virtual Monitors are only supported on Wayland`. Verified by direct error message, not inference. |
+| 2026-08-04 | **Path A confirmed; Block E (Path B research) cut.** | ~15 fps clears the brief's own stated floor for the primary use case (reading code). Video is unwatchable, but video was explicitly a nice-to-have, not a blocker. Path B's complexity isn't justified. |
+| 2026-08-04 | **Cursor moved from "open risk" to "scoped M6 task."** | Root-caused: noVNC requests cursor-*shape* encoding and renders it as a CSS cursor, which cannot display on a touch-only device. Verified with `gvnccapture` that the server composites the cursor when shape isn't requested. Fix is a small vendored-noVNC change. |
+| 2026-08-04 | **`--recover` scope reduced for the common case.** | BRIEF §5.3 assumed active display restoration was always needed. In practice KWin self-heals when `krfb-virtualmonitor` dies, even on SIGKILL. `--recover` still needed for *other* failure modes (orphaned websockify, stuck daemon, corrupt snapshot) — those remain untested. |
+| 2026-08-04 | **Harness is opencode, not Claude Code. BRIEF §6 rewritten.** | §6 was written for `CLAUDE.md`, `.claude/rules/`, and `.claude/settings.json` hooks. The model is Claude but the harness is opencode, which uses `AGENTS.md`, skills, and plugins. Leaving §6 wrong would have fed every future session bad instructions about its own tooling. |
+| 2026-08-04 | **New M6 requirement: firewall the raw VNC port.** | `krfb-virtualmonitor` has no bind-address option and listens on `0.0.0.0`, exposing VNC to the LAN behind only an 8-char password — bypassing the PIN/token layer. Was safe during testing only by accident. |
+| 2026-08-04 | **Licence chosen: GPL-3.0-or-later.** M11 listed "pick a license" as an open item; it moved to M2 because it belongs in the repo on day one. | Requirements were "free, anyone can modify, derivatives keep the same licence" — that is strong copyleft. Compatibility verified against all seven dependencies. See D13; the vendored-noVNC MPL-2.0 caveat is binding on M6. |
+| 2026-08-04 | **Third plugin added (`privacy-guard.ts`).** BRIEF §6.4 said "build exactly two to start." | The M1 research script had already written a real LAN IP, hostname and `/home/<user>` into RESEARCH.md. That is a demonstrated failure mode, not a hypothetical one, and git history is permanent. See D15. |
+| 2026-08-04 | **`START-HERE.md` and `NEXT-STEPS.md` deleted**, not moved into the repo. | Both were written for Claude Code and referenced `/rewind`, `/btw`, `/rename`, `claude --resume` and a hook system this project does not use. Leaving them would have fed future sessions wrong instructions about their own tooling — the exact failure already logged once for BRIEF §6. Salvaged content lives in `docs/PRIOR-ART.md` and `docs/SESSION-PROMPTS.md`. |
+| 2026-08-04 | **Upcycling an old device named as a first-class use case.** | It adds no requirements but explains why several existing ones (browser-only client, stable URL, remembered device, wake lock, the 15 fps floor) are non-negotiable. See D17. |
+```

@@ -1,0 +1,33 @@
+# --- Python ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# --- Secrets and local overrides ---
+# Never commit these. The privacy-guard plugin also blocks them, but belt and braces.
+.env
+.env.*
+*.local.*
+opencode.local.json
+opencode.local.jsonc
+
+# --- Machine state, not source ---
+# Display snapshots contain output names, UUIDs and geometry from a real machine.
+# They live in ~/display-backup/ but this stops a stray copy landing in the repo.
+display-backup/
+*.snapshot.json
+
+# --- Editor / OS noise ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# --- opencode local plugin deps (if ever added) ---
+.opencode/node_modules/
+.opencode/bun.lock
