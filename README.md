@@ -46,6 +46,15 @@ Several design choices exist specifically to make that work:
 The natural end state is that you open the bookmark once, leave the device on a
 stand, and it just works from then on.
 
+## Support this project 💛
+
+monlet is free, and always will be. If it saved you the price of a HDMI dummy
+plug (or an old tablet from a drawer), consider tossing a coffee's worth of
+support this way — no pressure at all, just a nice thing to do.
+
+- ☕ **Ko-fi:** <!-- TODO: ko-fi.com/<you> -->
+- 🇧🇷 **Pix (Brazil only):** <!-- TODO: your Pix key or QR code -->
+
 ## Requirements
 
 | | |
