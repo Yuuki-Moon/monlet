@@ -275,6 +275,13 @@ no match — file DB not synced, run: sudo pacman -Fy   (then re-run this script
 - **`krfb-virtualmonitor --scale <dpr>` exists and was never tested.** Directly relevant to BRIEF §5.5's plan to size the virtual monitor using the client's reported `devicePixelRatio` — this flag is presumably how that gets applied, but its actual effect (does it change the *logical* resolution, add HiDPI buffer scaling, something else?) is unverified. Worth a dedicated small test before M6 designs around it.
 - **No `qemu` installed on this machine** (only `virt-manager`/`virsh` as frontends, no actual hypervisor backend). BRIEF §5.12 states VM support is a **requirement**, and M10 lists "verify it runs in a VM" as a done-when criterion. This is presently unverifiable without setting up `qemu-system-x86_64` (or another backend) — flagged so it doesn't get silently skipped later.
 - **Python 3.14.6 is installed, with `PEP 668` active** (`/usr/lib/python3.14/EXTERNALLY-MANAGED` present) — `pip install` into system Python is blocked by default; a venv (or `pipx`/`uv`) is required, not optional, on this distro. Also: **`segno` (the brief's suggested QR library) is not in the Arch/CachyOS repos at all** — it would have to come from PyPI inside a venv, or be swapped for shelling out to `qrencode`, which **is** already installed system-wide. Neither `pytest`, `ruff`, `black`, `mypy`, `uv`, nor `pipx` are installed yet — M2's `make check` has nothing to run until these are set up. Both `PyQt6` (6.11.0) and `PySide6` (6.11.1) are already installed, so the brief's "PyQt6 or PySide6" choice for the tray is open on this machine either way — worth noting PySide6 is LGPL vs PyQt6's GPL/commercial dual license, which interacts with the license choice in M11.
+- **`kscreen-doctor -o -j` is not clean JSON — `-j` alone is.** BRIEF §5.3 said to
+  snapshot with `-o -j`. Tested directly (M3, 2026-08-04): `-o -j` prints valid
+  JSON followed by extra ANSI-colored plain-text (`Output: 1 HDMI-A-1
+  d1a438f4-...`), which breaks `json.load()` (`Extra data` error at the exact
+  byte the JSON object closes). `kscreen-doctor -j` **without** `-o` prints the
+  identical JSON content with no trailing text, and parses cleanly with
+  `json.load()`. Corrected in `docs/BRIEF.md` §5.3; `state.py` uses `-j` alone.
 
 ---
 

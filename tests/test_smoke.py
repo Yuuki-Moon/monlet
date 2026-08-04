@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import monlet
 from monlet import cli, config, paths
+from monlet.runner import FakeRunner
 
 
 def test_package_imports_and_has_a_version():
@@ -38,6 +39,22 @@ def test_unimplemented_commands_exit_nonzero(capsys):
     # Stubs must fail honestly rather than pretending to have worked.
     assert cli.main(["status"]) != 0
     assert "not implemented" in capsys.readouterr().err
+
+
+def test_recover_flag_runs_recovery_and_prints_the_report(
+    capsys, tmp_path, monkeypatch
+):
+    # --recover is real (M3), unlike the other commands above, which stay
+    # stubs until M5's daemon exists. An injectable runner keeps this test
+    # off the real display, per .opencode/skills/display-safety/SKILL.md.
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    fake = FakeRunner()
+
+    exit_code = cli.main(["--recover"], runner=fake)
+
+    assert exit_code == 0
+    assert "recovery finished" in capsys.readouterr().out.lower()
 
 
 def test_config_defaults_are_sane():

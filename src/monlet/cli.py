@@ -14,6 +14,8 @@ import argparse
 import sys
 
 from . import __version__
+from . import recover as recover_module
+from .runner import Runner
 
 # Exit codes. 0 = success, 1 = general error, 2 = argparse usage error.
 EXIT_OK = 0
@@ -53,16 +55,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Entry point. Returns the process exit code."""
+def main(argv: list[str] | None = None, *, runner: Runner | None = None) -> int:
+    """Entry point. Returns the process exit code.
+
+    `runner` defaults to the real Runner. Tests pass a FakeRunner instead —
+    see .opencode/skills/display-safety/SKILL.md: nothing in this codebase
+    may touch a real display command from a test.
+    """
     parser = build_parser()
     args = parser.parse_args(argv)
 
     # --recover is checked before everything else and deliberately shares no
     # code path with the daemon: it must work when everything else is broken.
     if args.recover:
-        print("monlet --recover is not implemented yet (M3).", file=sys.stderr)
-        return EXIT_NOT_IMPLEMENTED
+        report = recover_module.run_recovery(runner or Runner())
+        for line in report:
+            print(line)
+        return EXIT_OK
 
     if args.command is None:
         print("monlet toggle is not implemented yet (M5).", file=sys.stderr)

@@ -267,9 +267,16 @@ command. Keeping them separate is what makes recovery reliable.
 ### 5.3 The recovery mechanism (design this carefully)
 
 **Before touching anything**, the daemon writes a snapshot of the current
-display configuration (`kscreen-doctor -o -j`, plus the list of PIDs it spawns)
+display configuration (`kscreen-doctor -j`, plus the list of PIDs it spawns)
 to a fixed, predictable path — e.g. `/run/user/<uid>/monlet/state.json` with a
 copy in `~/.local/state/monlet/`.
+
+> **Correction, M3 (2026-08-04):** the original wording here said
+> `kscreen-doctor -o -j`. Measured directly: that combination prints valid
+> JSON followed by extra ANSI-colored plain-text output (`Output: 1 HDMI-A-1
+> ...`), which breaks a naive `json.load()`. **`kscreen-doctor -j` alone**
+> (without `-o`) prints clean JSON with identical content and no trailing
+> text — use that form. See `RESEARCH.md` for the verification.
 
 `--recover` then:
 1. Reads the snapshot (and works even if the daemon is dead or the file is

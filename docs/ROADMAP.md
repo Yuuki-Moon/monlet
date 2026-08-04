@@ -25,13 +25,19 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **Current milestone:** M2 — Repo + AI scaffolding (nearly done)
-> **Last session:** 2026-08-04 — pushed to `github.com/Yuuki-Moon/monlet`
-> (private); added `scripts/doctor.sh` + `make doctor` for onboarding a new
-> machine; README got a "Support this project" section and a "Continuing on
-> another machine" section. `make check` still green.
-> **Next action:** **Verify the plugins yourself** (see the M2 verification
-> block below — it needs an opencode restart first). Then start M3.
+> **Current milestone:** M3 — Safety core (plugins verified by user; M3 code
+> written, not yet user-verified)
+> **Last session:** 2026-08-04 — user verified the M2 safety plugins live
+> (display-guard + privacy-guard both behaved correctly). Built M3:
+> `state.py` (snapshot capture/write/read) and `recover.py` (`--recover`'s 5
+> steps), wired into `cli.py`. 28 new tests, all `FakeRunner`-only; `make
+> check` green at 57 tests. Also manually ran a real capture→write→read
+> cycle and the actual `monlet --recover` command once each, for real —
+> see the M3 section below for what that confirmed.
+> **Next action:** **Verify M3 yourself** — deliberately break the display,
+> SSH in, run `monlet --recover`, confirm it's back to normal. The
+> SSH-with-daemon-dead scenario specifically has not been rehearsed for
+> real yet, only argued to be true by construction (no daemon exists).
 > **Blocked on:** nothing
 
 *Update these four lines at the end of every session. They're the first thing
@@ -213,18 +219,58 @@ Only tick these boxes after *you* have seen each result.
 
 ---
 
-## M3 — Safety core `[ ]`
+## M3 — Safety core `[~]`
 
 **Goal:** the safety net exists before anything that can break the display.
 
-- [ ] `runner` module — every external command goes through here, fakeable in tests
-- [ ] Tests for `runner` (with a fake subprocess)
-- [ ] State snapshot: write display config + PIDs to disk
-- [ ] State restore: read it back, handle corrupt/partial files
-- [ ] `--recover` — force-kill, restore, report
-- [ ] `--recover` works with the daemon dead
-- [ ] `--recover` works over SSH with no graphical session
-- [ ] `--recover` degrades gracefully — step 3 failing doesn't skip steps 4 and 5
+- [~] `runner` module — every external command goes through here, fakeable in
+      tests *(built in M2, since everything else depends on it — carried here
+      since M3 is where it actually gets used for the first time)*
+- [~] Tests for `runner` (with a fake subprocess) *(also M2, 19 tests)*
+- [~] State snapshot: write display config + PIDs to disk — `state.py`,
+      `state.capture()` + `state.write()`. **Uses `kscreen-doctor -j`, not
+      `-o -j`** — the latter appends trailing ANSI text that breaks
+      `json.loads()`, measured directly this session; corrected in
+      `docs/BRIEF.md` §5.3. Atomic write (tmp file + rename) to both the
+      runtime and durable paths.
+- [~] State restore: read it back, handle corrupt/partial files —
+      `state.read()`, falls back to the durable copy, raises a caught
+      `SnapshotUnavailable` on missing/corrupt/truncated JSON rather than
+      crashing.
+- [~] `--recover` — force-kill, restore, report — `recover.run_recovery()`,
+      wired into `cli.py --recover`. Kills recorded PIDs and stray
+      `krfb-virtualmonitor`/`websockify` by name with **SIGKILL** (not
+      SIGTERM — this is the emergency path; RESEARCH.md measured SIGKILL
+      alone leaves the display byte-identical to baseline, and a process can
+      choose to ignore SIGTERM).
+- [~] `--recover` works with the daemon dead — no code path depends on a
+      daemon; M5 doesn't exist yet, so this is inherently true right now.
+- [ ] `--recover` works over SSH with no graphical session — **not yet
+      manually verified over a real SSH session; only unit-tested with a
+      fake runner.**
+- [~] `--recover` degrades gracefully — step 3 failing doesn't skip steps 4
+      and 5 — every step in `recover.py` is independently wrapped; tested
+      with a `FakeRunner` that fails every mutating call and confirms the
+      disable step and final report still happen.
+
+**Tests:** `tests/test_state.py`, `tests/test_state_snapshot.py`,
+`tests/test_recover.py`, plus a new `--recover` CLI test in
+`tests/test_smoke.py` — 28 new tests, all against `FakeRunner`, never a real
+display command. `make check`: 57 tests total, green.
+
+**Manually run once, for real** (not just unit tests): captured a real
+snapshot from this machine's actual `kscreen-doctor -j`, wrote/read it through
+real files in a scratch XDG directory, and ran `run_recovery()` against a
+`FakeRunner` — every step matched what the tests assert. Also ran the actual
+`monlet --recover` command with no snapshot present: it correctly reported
+"no snapshot available" and "recovery finished" without crashing, and the
+real display was confirmed unchanged afterward.
+
+**Not yet done, carried to close out M3:**
+- The SSH-with-daemon-dead scenario needs a real rehearsal, not just code
+  that should satisfy it in principle.
+- You have not verified any of this yourself yet — **every `[~]` above is the
+  AI's word only.**
 
 **Done when:** you can deliberately break your display, SSH in from your phone,
 run `monlet --recover`, and be back to normal — **and the test suite never
@@ -523,6 +569,8 @@ Append one line per session. Newest at the bottom. Never rewrite history here.
 | 2026-08-04 | M1 | Corrected an error of mine: I'd written into RESEARCH.md that the cursor fix was "client-side drawing from reported coordinates". That was a guess and it was wrong — noVNC never requests cursor *position* at all. Replaced it with the verified mechanism. Worth remembering that a plausible-sounding claim sat in the docs until it was actually tested. |
 | 2026-08-04 | M2 | Built the scaffolding. `make check` green: 29 tests, lint clean, on Python 3.14.6. Verified the tests aren't vacuous by injecting a deliberate bug into `runner.py` — 5 tests failed, as they should. Three risks I raised while planning turned out to be **wrong when checked**: aiohttp *does* ship cp314 wheels, PySide6's abi3 wheels *do* cover 3.14, and the file-size guard *can* hard-block a `write` (the plugin type defs show full content is available in `tool.execute.before`). Also caught myself about to add an `instructions` field to `opencode.json` that would have loaded ~1500 lines of docs into every session. Scrubbed PII from RESEARCH.md *before* commit #1 — LAN IP, `/home/<user>`, hostname, test password — since history is permanent and §6.9 forbids rewriting main. Added a third plugin (privacy-guard) beyond the planned two. Deleted START-HERE.md (written for Claude Code; wrong harness, would have misled every future session) and NEXT-STEPS.md, salvaging the parts worth keeping into docs/PRIOR-ART.md and docs/SESSION-PROMPTS.md. Picked GPL-3.0-or-later after checking all 7 dependencies — the one needing real work was noVNC (MPL-2.0), where I grepped every .js to confirm no Exhibit B notice blocks GPL relicensing. **The plugins are tested in isolation but NOT yet verified live inside opencode — that needs a restart and is the user's step.** |
 | 2026-08-04 | M2 | Pushed the repo: `gh repo create Yuuki-Moon/monlet --private --source=. --remote=origin --push`, verified with `git ls-remote origin` and `gh repo view` (both show the pushed commit / private visibility). Added `scripts/doctor.sh` + `make doctor` — a read-only "is this machine ready?" check (python3, `gh auth status`, git remote, Wayland/KDE session, required binaries), with exactly one auto-fix (building `.venv/`, identical to `make venv`) and zero `sudo` calls; tested it both on this machine (all green) and against a scratch repo with no `origin` and no venv (correctly warned, then built the venv). Added a "Support this project" section to the README (Ko-fi + Pix, both left as placeholders — no real payment info exists to put in) and a "Continuing on another machine" section pointing at `gh auth login` + `make doctor`. `make check` still green throughout (ran it after every change). Did not touch `.opencode/node_modules`/`package.json`'s gitignore status — checked that none of the three plugins actually `import` from `@opencode-ai/plugin` (only Node builtins), so nothing suggests it's required, but did not test a plugin load with node_modules absent. |
+| 2026-08-04 | M2 | User ran the live plugin verification steps themselves and confirmed both display-guard and privacy-guard work as intended. M2 is done pending the user's own checkbox pass. |
+| 2026-08-04 | M3 | Built the safety core. Tests written and shown failing first (import errors, confirmed before any implementation existed), then `state.py` and `recover.py` written to make them pass — 28 new tests, all against `FakeRunner`, never a real display command. Found and corrected a real doc error along the way: `docs/BRIEF.md` said to snapshot with `kscreen-doctor -o -j`; tested directly, and that combination prints valid JSON followed by trailing ANSI-colored text that breaks `json.loads()` — `kscreen-doctor -j` alone is clean. Fixed in BRIEF.md and noted in RESEARCH.md; `state.py` uses `-j`. `--recover` uses SIGKILL (not SIGTERM) for force-killing, matching RESEARCH.md's measured finding that SIGKILL alone leaves the display byte-identical to baseline, and because this is the emergency path, not the graceful stop. Every recovery step is independently wrapped so a failure doesn't block the next one — tested by making every mutating call fail and confirming the report and later steps still happen. Beyond the unit tests, manually ran two things for real (not faked): captured an actual snapshot from this machine's `kscreen-doctor -j`, round-tripped it through real files in a scratch XDG directory, and ran `run_recovery()` against a `FakeRunner`; and ran the real `monlet --recover` command with no snapshot present, which correctly reported "no snapshot available" and "recovery finished" without crashing, confirmed the real display was unchanged afterward via a direct `kscreen-doctor -j` diff. **Not done: a real SSH-with-daemon-dead rehearsal** — M5's daemon doesn't exist yet, so "works with the daemon dead" is true by construction right now, not proven under real conditions. Nothing in this session's M3 work has been verified by the user yet. |
 ```
 
 ---
