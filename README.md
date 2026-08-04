@@ -83,6 +83,24 @@ browser. The longer, sourced answer is in [`docs/PRIOR-ART.md`](docs/PRIOR-ART.m
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Module boundaries and data flow |
 | [`RESEARCH.md`](RESEARCH.md) | Hands-on measurements from real hardware |
 
+## Continuing development on another machine
+
+Everything the project needs is in this repo — nothing else to sync by hand.
+The one thing that can never live in a file, on principle, is your GitHub
+login.
+
+```
+git clone https://github.com/Yuuki-Moon/monlet.git
+cd monlet
+gh auth login   # one-time per machine; never stored in the repo
+make doctor     # checks the machine is ready, builds the venv if missing
+make check      # format, lint, test — should be green
+```
+
+`make doctor` is read-only aside from building `.venv/` (identical to `make
+venv`). It never runs `sudo` and never installs a system package on its own —
+if something's missing it prints the exact command to run yourself.
+
 ## License
 
 **GPL-3.0-or-later.** See [`LICENSE`](LICENSE).

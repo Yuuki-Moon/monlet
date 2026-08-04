@@ -12,11 +12,12 @@ PIP     := $(VENV)/bin/pip
 RUFF    := $(VENV)/bin/ruff
 PYTEST  := $(VENV)/bin/pytest
 
-.PHONY: help check test lint format venv clean recover
+.PHONY: help check test lint format venv clean recover doctor
 
 help:
 	@echo "monlet — development commands"
 	@echo ""
+	@echo "  make doctor   Check this machine is set up right (new machine? start here)"
 	@echo "  make venv     Create/refresh the virtualenv and install everything"
 	@echo "  make check    Format, lint, and test. MUST be green before a commit."
 	@echo "  make test     Run the tests only"
@@ -68,3 +69,9 @@ clean:
 # Convenience passthrough. Works even if the venv is broken, which is the point.
 recover:
 	$(PY) -m monlet --recover
+
+# "Is this machine ready?" — the first thing to run on a fresh checkout.
+# Deliberately NOT a dependency of `check`: this is for a human onboarding a
+# new machine, not for every CI run.
+doctor:
+	@./scripts/doctor.sh

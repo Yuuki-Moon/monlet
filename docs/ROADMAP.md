@@ -26,9 +26,12 @@ If it hasn't been run and checked by a human, it's `[~]`.
 ## Where I am right now
 
 > **Current milestone:** M2 — Repo + AI scaffolding (nearly done)
-> **Last session:** 2026-08-04 — M2 scaffolding built; `make check` green
+> **Last session:** 2026-08-04 — pushed to `github.com/Yuuki-Moon/monlet`
+> (private); added `scripts/doctor.sh` + `make doctor` for onboarding a new
+> machine; README got a "Support this project" section and a "Continuing on
+> another machine" section. `make check` still green.
 > **Next action:** **Verify the plugins yourself** (see the M2 verification
-> block below — it needs an opencode restart first). Then push and start M3.
+> block below — it needs an opencode restart first). Then start M3.
 > **Blocked on:** nothing
 
 *Update these four lines at the end of every session. They're the first thing
@@ -129,7 +132,9 @@ them wrong costs a rewrite of M4 and M6.
 **Goal:** the repo teaches the AI how to behave before it writes a line.
 
 - [x] `gh auth status` verified *(already confirmed: account `Yuuki-Moon`)*
-- [~] Private repo created, `git init` — **local repo done; not yet pushed**
+- [~] Private repo created, `git init` — **pushed to
+      `github.com/Yuuki-Moon/monlet` (private) this session; you have not
+      verified it yourself yet — visit the URL and confirm.**
 - [~] `AGENTS.md` (103 lines) — opencode's rules file
 - [~] `opencode.json` — `$schema`, `formatter`, `permission` rules.
       **No `instructions` field on purpose:** files listed there load into every
@@ -153,7 +158,8 @@ them wrong costs a rewrite of M4 and M6.
 - [x] `make check` runs and passes on the empty skeleton — **29 tests green**
 - [~] Skeleton files with stubs — no logic (except `runner.py`, written early
       because everything depends on being able to fake it)
-- [~] Committed — local commit made; **not pushed until you have verified**
+- [~] Committed and pushed — **not yet verified by you** (see the private-repo
+      line above)
 
 **Added beyond the original M2 list:**
 - [~] `LICENSE` — GPL-3.0-or-later, compatibility verified against all 7
@@ -500,6 +506,7 @@ Append one line per session. Newest at the bottom. Never rewrite history here.
 | 2026-08-04 | M1 | Ran Blocks C/D/F. Started on X11 — everything failed until we found `krfb-virtualmonitor` refuses to run outside Wayland; relogged into Wayland and it worked first try. Path A verdict: ~15 fps, usable for code, video unwatchable. Cursor was invisible on the tablet; root-caused it properly with `gvnccapture` and confirmed a fix exists. Audit afterwards turned up several pitfalls (8-char VNC password cap, VNC port exposed on 0.0.0.0, `--scale` untested, no qemu for VM testing). One test — the background-workspace 1-fps trap — I failed to rig correctly and left honestly unverified. |
 | 2026-08-04 | M1 | Corrected an error of mine: I'd written into RESEARCH.md that the cursor fix was "client-side drawing from reported coordinates". That was a guess and it was wrong — noVNC never requests cursor *position* at all. Replaced it with the verified mechanism. Worth remembering that a plausible-sounding claim sat in the docs until it was actually tested. |
 | 2026-08-04 | M2 | Built the scaffolding. `make check` green: 29 tests, lint clean, on Python 3.14.6. Verified the tests aren't vacuous by injecting a deliberate bug into `runner.py` — 5 tests failed, as they should. Three risks I raised while planning turned out to be **wrong when checked**: aiohttp *does* ship cp314 wheels, PySide6's abi3 wheels *do* cover 3.14, and the file-size guard *can* hard-block a `write` (the plugin type defs show full content is available in `tool.execute.before`). Also caught myself about to add an `instructions` field to `opencode.json` that would have loaded ~1500 lines of docs into every session. Scrubbed PII from RESEARCH.md *before* commit #1 — LAN IP, `/home/<user>`, hostname, test password — since history is permanent and §6.9 forbids rewriting main. Added a third plugin (privacy-guard) beyond the planned two. Deleted START-HERE.md (written for Claude Code; wrong harness, would have misled every future session) and NEXT-STEPS.md, salvaging the parts worth keeping into docs/PRIOR-ART.md and docs/SESSION-PROMPTS.md. Picked GPL-3.0-or-later after checking all 7 dependencies — the one needing real work was noVNC (MPL-2.0), where I grepped every .js to confirm no Exhibit B notice blocks GPL relicensing. **The plugins are tested in isolation but NOT yet verified live inside opencode — that needs a restart and is the user's step.** |
+| 2026-08-04 | M2 | Pushed the repo: `gh repo create Yuuki-Moon/monlet --private --source=. --remote=origin --push`, verified with `git ls-remote origin` and `gh repo view` (both show the pushed commit / private visibility). Added `scripts/doctor.sh` + `make doctor` — a read-only "is this machine ready?" check (python3, `gh auth status`, git remote, Wayland/KDE session, required binaries), with exactly one auto-fix (building `.venv/`, identical to `make venv`) and zero `sudo` calls; tested it both on this machine (all green) and against a scratch repo with no `origin` and no venv (correctly warned, then built the venv). Added a "Support this project" section to the README (Ko-fi + Pix, both left as placeholders — no real payment info exists to put in) and a "Continuing on another machine" section pointing at `gh auth login` + `make doctor`. `make check` still green throughout (ran it after every change). Did not touch `.opencode/node_modules`/`package.json`'s gitignore status — checked that none of the three plugins actually `import` from `@opencode-ai/plugin` (only Node builtins), so nothing suggests it's required, but did not test a plugin load with node_modules absent. |
 ```
 
 ---
