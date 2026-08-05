@@ -323,15 +323,17 @@ Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected �
   (`raw.get("wayland_display")`, not `raw["wayland_display"]`) and `--recover`
   falls back to the current shell's own environment when the field is `None` —
   identical to the pre-fix behavior, no regression.
-- **Verified:** the *manual* workaround (`set -x WAYLAND_DISPLAY wayland-0`
-  before `monlet --recover`) was run for real, live, over a real SSH session,
-  by the user, with a real broken display, and confirmed by eye that the
-  physical screen was restored. The *automated* version — the snapshot
-  carrying the value so the manual export is no longer needed — is covered by
-  unit tests only so far (`tests/test_recover.py`,
-  `tests/test_state_snapshot.py`); not yet re-run live end-to-end. Logically
-  equivalent, but flagged here rather than silently assumed identical. Carry
-  into the M3 roadmap section as the next thing to verify live.
+- **Verified, twice, live, by the user:** first the *manual* workaround
+  (`set -x WAYLAND_DISPLAY wayland-0` before `monlet --recover`) — real SSH
+  session, real broken display, physical screen confirmed by eye restored.
+  Then, after the fix landed, the *automated* version was re-run in a **fresh**
+  SSH session that had never had `WAYLAND_DISPLAY` exported by hand (checked
+  with `echo $WAYLAND_DISPLAY` printing nothing beforehand, specifically so a
+  leftover value from the first rehearsal couldn't make the old, unfixed
+  behavior look like a pass) — snapshot taken, display broken, `monlet
+  --recover` run with no manual export, physical screen confirmed restored.
+  Both the manual and automated paths are now confirmed live, not just
+  unit-tested.
 - **Also noted, not yet built:** two related gaps found in the same session,
   recorded in `docs/ROADMAP.md`'s M5 and M7 sections rather than here — `on`
   must snapshot on every run (not just once), and the QR screen must print the
