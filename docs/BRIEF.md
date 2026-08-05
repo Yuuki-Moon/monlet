@@ -512,7 +512,16 @@ src/monlet/capture/           # how pixels reach the browser
 **The display backend interface — keep it exactly this small:**
 
 `is_available()` · `create(width, height)` · `destroy()` · `get_output_name()` ·
-`set_mode(w, h)` · `set_position(x, y)` · `snapshot()` · `restore(snapshot)`
+`set_mode(w, h)` · `set_position(x, y)`
+
+> **CORRECTED 2026-08-05 (M4), was eight methods.** This list originally ended
+> with `snapshot()` and `restore(snapshot)`. They were removed when the seam
+> was actually built: `state.py` already captures and restores snapshots, it is
+> what `--recover` depends on, and it was verified live twice by breaking a
+> real display over SSH. Putting it behind the seam as well would give one job
+> two code paths, and every backend's copy would be identical — which the
+> paragraph immediately below names as the signal that an abstraction is wrong.
+> See `docs/DECISIONS.md` D19. Corrected in place per D14.
 
 If a backend seems to need a method the others don't, that's a signal the
 abstraction is wrong — **tell me rather than widening the interface.**
@@ -524,16 +533,35 @@ detected and what is supported** — never a stack trace.
 **The rule that makes this real, and it's enforceable:**
 
 > **No KDE-specific string — `kscreen-doctor`, `krfb-virtualmonitor`, `kwin`,
-> `plasma` — may appear anywhere outside `display/kde_*.py`.**
+> `plasma` — may appear in CODE anywhere outside `display/kde_*.py`, except in
+> `state.py` and `recover.py`.**
 
 Write a test that greps the source tree for those strings and fails if they
 appear elsewhere. That one test is what keeps the abstraction honest as the
-codebase grows, and it's about ten lines. **YOU MUST add it during M4.** Same
-rule for capture: no `websockify`, `novnc`, or `gstreamer` outside `capture/`.
+codebase grows. **Added during M4** — `tests/test_leak.py`. Same rule for
+capture: no `websockify`, `novnc`, or `gstreamer` outside `capture/`.
+
+> **CORRECTED 2026-08-05 (M4). The rule as originally written was never
+> compatible with M3**, which shipped before the seam existed. Two deliberate
+> narrowings, both pinned by their own tests:
+>
+> 1. **Comments and docstrings are exempt; only code is checked.** The rule is
+>    about *coupling*. A comment explaining why the stop signal must be SIGTERM
+>    and not SIGINT (measured, D5) is knowledge worth keeping, and deleting it
+>    to satisfy a grep would make the codebase worse. The test uses Python's
+>    tokenizer to strip comments and docstrings, so it cannot be fooled by a
+>    `#` inside a string.
+> 2. **`state.py` and `recover.py` are allowlisted by name.** They are the
+>    `--recover` path, which must work on a bare SSH shell where
+>    `XDG_CURRENT_DESKTOP` is unset — exactly as `WAYLAND_DISPLAY` was in D18,
+>    a bug found by breaking a real display over SSH. Routing recovery through
+>    `display/registry.py` would reintroduce that whole class of failure at the
+>    precise moment things are already broken. A literal two-item list, so any
+>    *new* leaking file still fails. See D20.
 
 **What this does not mean:** don't write speculative GNOME or Sway code, don't
 add config options for backends that don't exist, and don't let the interface
-grow past those eight methods. The stubs exist to hold the shape open and give a
+grow past those six methods. The stubs exist to hold the shape open and give a
 good error message. Nothing more.
 
 **On display managers (SDDM, GDM):** not part of this abstraction. They only

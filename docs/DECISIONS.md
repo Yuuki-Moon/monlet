@@ -338,3 +338,95 @@ Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected �
   recorded in `docs/ROADMAP.md`'s M5 and M7 sections rather than here — `on`
   must snapshot on every run (not just once), and the QR screen must print the
   `--recover` command so a user mid-emergency doesn't need to know it exists.
+
+## D19 — The display seam has SIX methods, not the eight BRIEF §5.10 specified
+
+- **Date:** 2026-08-05 · **Status:** Settled (M4)
+- **Decision:** `display/base.py` defines `is_available()`, `create()`,
+  `destroy()`, `get_output_name()`, `set_mode()`, `set_position()`.
+  **`snapshot()` and `restore()` are deliberately absent.**
+- **Why:** `state.py` already captures and restores display snapshots. It is
+  what `--recover` uses, and it is the most heavily verified code in the
+  project — the user broke their own display over SSH twice and watched it
+  come back (D18). Adding the same job to the seam would mean **two code paths
+  for one job**, and since every backend would capture state the same way, all
+  implementations would be identical. BRIEF §5.10 itself says that a method
+  which is the same everywhere is the signal an abstraction is wrong.
+- **Rejected:** keeping all eight and having `snapshot()` delegate to
+  `state.capture()`. Only ~4 lines per backend, but it adds indirection to the
+  emergency path for no gain, and invites a future session to "improve" the
+  backend copy while `--recover` keeps using the other one.
+- **Consequence:** `create()` calls `state.capture()`/`state.write()` directly.
+  The ordering — snapshot BEFORE any mutation — is enforced by
+  `tests/test_snapshot_ordering.py`.
+- **Also settled here:** `port` and `password` are **constructor** arguments,
+  not `create()` arguments. They configure the VNC server for the session
+  rather than one creation, and keeping them out of `create()` means the
+  GNOME/wlroots stubs never see VNC details they have no use for. `create()`
+  keeps its documented `(width, height)` signature.
+- **Docs corrected in place** per D14: `docs/BRIEF.md` §5.10 and
+  `docs/ARCHITECTURE.md` both said eight. Both now say six and say why.
+
+## D20 — The leak test exempts comments, and allowlists the recovery path
+
+- **Date:** 2026-08-05 · **Status:** Settled (M4)
+- **Decision:** `tests/test_leak.py` enforces "no KDE strings outside
+  `display/kde_*.py`" with two narrowings:
+  1. **Only code is checked.** Comments and docstrings are stripped using
+     Python's own tokenizer before searching.
+  2. **`state.py` and `recover.py` are allowlisted by name** — a literal
+     two-item set, not a pattern.
+- **Why the rule needed narrowing at all:** as written in BRIEF §5.10 it was
+  **never compatible with M3**, which shipped before the seam existed. M3's
+  `state.py` and `recover.py` run `kscreen-doctor` directly and are verified
+  working. A rule that fails on day one gets deleted rather than obeyed, so it
+  was made precise instead.
+- **Why comments are exempt:** the rule exists to prevent *coupling*. A comment
+  explaining why the stop signal must be SIGTERM and not SIGINT (D5) is
+  measured knowledge; deleting it to satisfy a grep would make the codebase
+  worse. The product's own tagline ("for KDE Plasma") is likewise a true
+  description shown to users, not a dependency.
+- **Why the recovery path is exempt — the important one:** `--recover` must
+  work on a bare SSH shell with no graphical session. `display/registry.py`
+  chooses a backend by reading `XDG_CURRENT_DESKTOP`, which **is not set in
+  that shell** — exactly like `WAYLAND_DISPLAY` in D18, a bug found by
+  breaking a real display and SSH-ing in from a phone. Routing recovery
+  through the registry would reintroduce that class of failure at the precise
+  moment everything is already broken. **The emergency path stays deliberately
+  dumb and direct.**
+- **Rejected:** moving `state.py`/`recover.py`'s calls behind the seam. It
+  would satisfy the letter of the rule while making the most safety-critical
+  code in the project one indirection deeper and dependent on environment
+  detection.
+- **Guarded against rot:** a test asserts the allowlist is exactly those two
+  files, and another asserts they still exist. Growing it means editing a test,
+  which means saying so out loud.
+- **Verified not vacuous:** a real `kscreen-doctor` call was planted in
+  `cli.py` and the test caught it; prose mentions do not trigger it.
+
+## D21 — `runner.spawn()`, separate from `runner.run()`
+
+- **Date:** 2026-08-05 · **Status:** Settled (M4)
+- **Decision:** Add `Runner.spawn()`, returning a `Spawned` handle with `pid`,
+  `is_running()` and `terminate()`. `run()` is unchanged.
+- **Why:** `run()` waits for the command to finish, which is right for
+  `kscreen-doctor` and useless for `krfb-virtualmonitor` — that one runs until
+  stopped, and waiting would hang forever. The PID must also be captured,
+  because it goes into the snapshot so `--recover` can kill the process from a
+  different shell days later.
+- **`terminate()` sends SIGTERM, escalating to SIGKILL on timeout.** Never
+  SIGINT: it is explicitly ignored (D5). SIGKILL is safe as a fallback because
+  RESEARCH.md measured that KWin tears the virtual output down itself even
+  then, leaving the display byte-identical to baseline.
+- **`start_new_session=True`:** `monlet on` detaches and the user closes the
+  terminal. Without its own session the child would get that terminal's
+  SIGHUP and the virtual monitor would vanish.
+- **Test lesson worth recording.** The first version of the SIGTERM test only
+  checked that the process *died*, and passed against a deliberately injected
+  SIGINT bug — because `terminate()` escalates to SIGKILL, so it dies either
+  way. It also raced the shell's `trap` setup. The test now asserts on **which
+  signal actually arrived**. A test that cannot fail is worse than no test,
+  and this one could not fail.
+- **File split:** `result.py`, `spawn.py` and `fake_runner.py` were split out
+  of `runner.py` to stay under the 200-line cap. `runner.py` re-exports
+  everything, so no existing import changed.

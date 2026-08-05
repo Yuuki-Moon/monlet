@@ -109,10 +109,20 @@ src/monlet/display/
 └── wlroots.py       # stub
 ```
 
-Interface, and it does **not** grow past these eight methods:
+Interface, and it does **not** grow past these six methods:
 
 `is_available()` · `create(width, height)` · `destroy()` · `get_output_name()` ·
-`set_mode(w, h)` · `set_position(x, y)` · `snapshot()` · `restore(snapshot)`
+`set_mode(w, h)` · `set_position(x, y)`
+
+**Was eight — `snapshot()` and `restore(snapshot)` were removed in M4.**
+`state.py` already does that job and `--recover` depends on it. Duplicating it
+behind the seam would mean two code paths for one job, with every backend's
+copy identical. See `docs/DECISIONS.md` D19.
+
+`port` and `password` are **constructor** arguments, not `create()` arguments:
+they configure the VNC server for the whole session, and keeping them out of
+`create()` means the GNOME and wlroots stubs never see VNC details they have no
+use for.
 
 If a backend seems to need a ninth method, **that is a signal the abstraction is
 wrong** — say so rather than widening the interface.
@@ -136,14 +146,26 @@ src/monlet/capture/
 ## The leak test — what keeps the seams honest
 
 > **No KDE-specific string — `kscreen-doctor`, `krfb-virtualmonitor`, `kwin`,
-> `plasma` — may appear anywhere outside `display/kde_*.py`.**
+> `plasma` — may appear in CODE outside `display/kde_*.py`, except in
+> `state.py` and `recover.py`.**
 >
 > Same rule for capture: no `websockify`, `novnc`, or `gstreamer` outside
 > `capture/`.
 
-A ~10-line test greps the source tree and fails if those strings appear
-elsewhere. **It must be added during M4.** That single test is what stops the
-abstraction rotting as the codebase grows.
+`tests/test_leak.py` greps the source tree and fails if those strings appear
+elsewhere. **Added in M4.** That single test is what stops the abstraction
+rotting as the codebase grows.
+
+**Two deliberate narrowings**, because the rule as first written was never
+compatible with M3, which shipped before the seam existed:
+
+- **Comments and docstrings are exempt; only code counts.** The rule is about
+  coupling. A comment explaining a measured quirk is worth keeping.
+- **`state.py` and `recover.py` are allowlisted.** They are the `--recover`
+  path, which must work on a bare SSH shell where `XDG_CURRENT_DESKTOP` is
+  unset — the same trap as `WAYLAND_DISPLAY` in D18. Going through
+  `display/registry.py` there would reintroduce that bug exactly when the
+  display is already broken. See D19 and D20.
 
 ---
 
