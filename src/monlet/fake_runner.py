@@ -48,6 +48,17 @@ class FakeRunner:
     # reason `envs` is: so existing assertions keep working unchanged.
     spawns: list[list[str]] = field(default_factory=list)
     spawn_envs: list[dict[str, str] | None] = field(default_factory=list)
+
+    # EVERY command, run and spawned alike, in the ONE order they happened.
+    # Each entry is ("run", command) or ("spawn", command).
+    #
+    # This exists because `calls` and `spawns` are separate lists, so
+    # comparing them cannot reveal which came first — and the single most
+    # important rule in the project is that the snapshot is written BEFORE
+    # anything is spawned. A test using only those two lists passed happily
+    # with the snapshot moved to AFTER the spawn, which is precisely the
+    # dangerous bug it was written to catch. Assert ordering on this.
+    timeline: list[tuple[str, list[str]]] = field(default_factory=list)
     # When True, spawned processes report themselves as already dead.
     # This is how a test reproduces the failure mode where a long-running
     # program starts and then immediately exits — the display backend has to
@@ -71,6 +82,7 @@ class FakeRunner:
 
         self.calls.append(list(command))
         self.envs.append(env)
+        self.timeline.append(("run", list(command)))
 
         if self.results:
             result = self.results.pop(0)
@@ -91,6 +103,7 @@ class FakeRunner:
 
         self.spawns.append(list(command))
         self.spawn_envs.append(env)
+        self.timeline.append(("spawn", list(command)))
 
         pid = self._next_pid
         self._next_pid += 1
