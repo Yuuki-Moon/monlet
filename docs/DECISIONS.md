@@ -366,6 +366,13 @@ Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected �
   keeps its documented `(width, height)` signature.
 - **Docs corrected in place** per D14: `docs/BRIEF.md` §5.10 and
   `docs/ARCHITECTURE.md` both said eight. Both now say six and say why.
+- **Live-verified 2026-08-05, not just unit-tested.** The user ran
+  `scripts/m4-verify.py` for ten full create → resize → move → destroy cycles
+  against their real display. Six methods were sufficient for all of it, and
+  the display was byte-identical afterwards. The interface did not need
+  widening under real use, which is the actual test of whether the reduction
+  was right — a smaller interface that turned out to be missing something
+  would have shown up here.
 
 ## D20 — The leak test exempts comments, and allowlists the recovery path
 
@@ -430,3 +437,9 @@ Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected �
 - **File split:** `result.py`, `spawn.py` and `fake_runner.py` were split out
   of `runner.py` to stay under the 200-line cap. `runner.py` re-exports
   everything, so no existing import changed.
+- **Live-verified 2026-08-05.** Ten real `krfb-virtualmonitor` processes were
+  spawned and stopped via `scripts/m4-verify.py`. All ten terminated cleanly
+  with SIGTERM — the SIGKILL escalation never had to fire — and none were left
+  running afterwards. `start_new_session=True` caused no problems in a normal
+  foreground run; its actual purpose (surviving a closed terminal) is still
+  untested and gets its real exercise in M5, when `on` detaches for real.

@@ -25,14 +25,15 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **Current milestone:** M4 — Display engine `[~]` **code complete, ZERO live
-> verification.** Read the "Your step" block in the M4 section before doing
-> anything else.
-> **Last session:** 2026-08-05 — built M4 in three commits: `runner.spawn()`
-> for long-running processes, then the `display/` seam, then the KDE Wayland
-> backend. 163 tests green (was 66), `make check` clean. **Every one of them
-> uses `FakeRunner` — no real virtual monitor has ever been created by this
-> code.** Three decisions recorded: D19 (six interface methods, not the eight
+> **Current milestone:** M4 — Display engine `[x]` **done, user-verified on
+> real hardware.** Next up is M4.5 — First Light.
+> **Last session:** 2026-08-05 — built M4 in four commits: `runner.spawn()`
+> for long-running processes, the `display/` seam, the KDE Wayland backend,
+> then the live verification script. 163 tests green (was 66), `make check`
+> clean. **The user then ran `scripts/m4-verify.py` for real** — one round,
+> then ten — and both passed with the display byte-identical afterwards and
+> no orphaned processes. M4's "done when" bar is genuinely met, not asserted.
+> Three decisions recorded: D19 (six interface methods, not the eight
 > BRIEF §5.10 specified — `state.py` already does snapshot/restore and
 > `--recover` depends on it), D20 (the leak test exempts comments and
 > allowlists `state.py`/`recover.py`, because `--recover` must work on an SSH
@@ -40,10 +41,14 @@ If it hasn't been run and checked by a human, it's `[~]`.
 > (`spawn()` and why `run()` could not do it). `docs/BRIEF.md` §5.10 and
 > `docs/ARCHITECTURE.md` were **wrong on disk** and are corrected in place per
 > D14. **Two tests were found to be fake and fixed** — see the session log;
-> both passed against deliberately injected bugs.
-> **Next action:** run `.venv/bin/python scripts/m4-verify.py --rounds 1`,
-> then the full ten. That is the M4 "done when" bar and only you can run it.
-> **Blocked on:** nothing — M4's checkboxes need your eyes, not more code.
+> both passed against deliberately injected bugs. **Three M4 items stay `[~]`
+> on purpose** — the error paths, the unsupported-environment branches and
+> the poll-vs-sleep distinction were never exercised by a run where nothing
+> went wrong. Ticking them would have been tidier and false.
+> **Next action:** M4.5 — First Light. Plan mode first, per the working
+> agreement. It needs a web server, `websockify` and a vendored noVNC, and it
+> is where D7 (the raw VNC port is LAN-reachable) stops being theoretical.
+> **Blocked on:** nothing
 > **Previous session (M3, for context):** 2026-08-04 — user ran the real M3
 > recovery rehearsal
 > twice. First: real snapshot, broke the display for real
@@ -84,7 +89,7 @@ you and the AI both read.*
 | M1 | Pre-flight research | `[x]` | 1 (mostly hands-on, not AI) |
 | M2 | Repo + AI scaffolding | `[ ]` | 1–2 |
 | M3 | Safety core | `[x]` | 3–4 |
-| M4 | Display engine | `[~]` | 3–4 |
+| M4 | Display engine | `[x]` | 3–4 |
 | M4.5 | **First light** (early end-to-end test) | `[ ]` | 1–2 |
 | M5 | Daemon, IPC, CLI | `[ ]` | 4–5 |
 | M6 | Streaming + client page | `[ ]` | 3–5 |
@@ -333,22 +338,28 @@ this checkbox was allowed to change.
 
 ---
 
-## M4 — Display engine `[~]`
+## M4 — Display engine `[x]`
 
 **Goal:** create and destroy a virtual monitor reliably.
 
-> **Status: code written, 163 tests green, NOTHING VERIFIED ON A REAL
-> DISPLAY.** Every test uses `FakeRunner`, which proves *which commands would
-> run*, not that KDE accepts them. The command strings come from RESEARCH.md's
-> measured runs, so they are grounded — but the "done when" bar below has not
-> been met. **Run `scripts/m4-verify.py` yourself.** Expect it to find
-> something, the way M3 found the `WAYLAND_DISPLAY` bug.
+> **Status: done, user-verified on real hardware 2026-08-05.** The user ran
+> `scripts/m4-verify.py --rounds 1`, then the full ten rounds. Both passed:
+> every round created `Virtual-monlet`, resized it, moved it and destroyed it,
+> and `kscreen-doctor -o` came back **byte-identical to the baseline** each
+> time. No leftover `krfb-virtualmonitor` or `websockify` processes afterwards,
+> single real output, no custom modes left registered.
+>
+> **The AI predicted this would fail on first contact** — "expect it to find
+> something, the way M3 found the `WAYLAND_DISPLAY` bug." It did not. The code
+> worked first time on real hardware. Recorded because the prediction was
+> wrong, not because it was right: calibrate on outcomes, not on confidence.
 
-- [~] Create virtual output (`krfb-virtualmonitor` wrapper) — `kde_wayland.py`
-- [~] Detect the output's real name (it may not be what you asked for) —
+- [x] Create virtual output (`krfb-virtualmonitor` wrapper) — `kde_wayland.py`
+- [x] Detect the output's real name (it may not be what you asked for) —
       polls and matches `Virtual-monlet`, never builds the name from the
-      argument
-- [~] Set resolution and position (`kscreen-doctor` wrapper)
+      argument. Confirmed live: all ten rounds got `Virtual-monlet` back.
+- [x] Set resolution and position (`kscreen-doctor` wrapper) — ten resizes
+      across three aspect ratios and ten moves, all reported ok
 - [x] Position policy: respect manual repositioning per M1 C.7 findings —
       **implemented by doing nothing.** Measured: KDE already places the output
       at `1920,0` and remembers a hand-set position by output UUID across
@@ -356,44 +367,63 @@ this checkbox was allowed to change.
       runtime because no code runs.
 - [x] Config option to disable position management entirely —
       `config.manage_position`, already existed from M2
-- [~] **Backend structure:** `display/base.py`, `registry.py`, `kde_wayland.py`
+- [x] **Backend structure:** `display/base.py`, `registry.py`, `kde_wayland.py`
       + stubs for kde_x11 / gnome_wayland / wlroots — **six methods, not eight;
       see D19**
-- [~] Environment detection via `XDG_CURRENT_DESKTOP` + `XDG_SESSION_TYPE` —
-      confirmed against this machine's real values (`KDE`, `wayland`)
-- [~] Unsupported combo → clear message naming detected vs supported
+- [x] Environment detection via `XDG_CURRENT_DESKTOP` + `XDG_SESSION_TYPE` —
+      the live run selected `kde_wayland.Backend` from the real environment
 - [x] **Leak test:** `tests/test_leak.py`. **Verified not vacuous** — a real
       `kscreen-doctor` call planted in `cli.py` was caught. Two deliberate
       narrowings, see D20.
-- [~] Destroy cleanly, verify nothing lingers — polls until the output is gone
-- [~] Handle "it's already running" and "it failed to start" — including the
-      silent-failure case, since the program logs only to `journalctl --user`
-- [~] Poll for the output name after launch — polls at 0.1s, never sleeps
-      blindly
-- [~] `addCustomMode` (dots, mHz) then `.mode.` (WxH@Hz) — both, in that order,
-      with a test asserting the ordering
-- [~] Snapshot is always written *before* any mutation —
+- [x] Destroy cleanly, verify nothing lingers — polls until the output is
+      gone. Ten destroys, zero drift, no orphaned processes afterwards.
+- [x] Poll for the output name after launch — polls at 0.1s, never sleeps
+      blindly. See the caveat below on what this did *not* prove.
+- [x] `addCustomMode` (dots, mHz) then `.mode.` (WxH@Hz) — both, in that order,
+      with a test asserting the ordering. Ten live resizes all succeeded, so
+      the two-syntax sequence is confirmed correct against real KDE.
+- [x] Snapshot is always written *before* any mutation —
       `tests/test_snapshot_ordering.py`. **The first version of this test did
       not work** (see the session log); it now asserts on an ordered timeline
       AND on the file existing on disk at spawn time.
 - [x] Tests, entirely against the fake runner — 163 green, `make check` clean
 
-**Done when:** create → resize → move → destroy runs 10 times in a row and
-`kscreen-doctor -o` is byte-identical before and after.
+**Deliberately still `[~]` — the live run could not reach these.** Ticking
+them would have made the list tidier and been false:
 
-**Your step, not the AI's:**
+- [~] Handle "it's already running" and "it failed to start" — including the
+      silent-failure case, since the program logs only to `journalctl --user`.
+      **Unit-tested only: nothing failed during the live run, so these error
+      paths executed zero times in ten rounds.** They will get their real
+      exercise the first time a port collides or a launch dies in M4.5/M6.
+- [~] Unsupported combo → clear message naming detected vs supported.
+      **Only KDE-on-Wayland was ever exercised.** The X11, GNOME and wlroots
+      branches have never run outside a unit test, and cannot be checked from
+      this machine without logging into a different session type.
+- [~] Poll for the output name rather than sleeping blindly — the polling
+      *code* is verified working, but **a fast machine cannot tell correct
+      polling apart from "a fixed sleep that happened to be long enough."**
+      RESEARCH.md measured ~1s registration; this machine may simply never be
+      slow enough to distinguish the two. Re-check if it ever runs in a VM
+      (M10), which is where a slow register would actually show up.
+
+**Done when:** create → resize → move → destroy runs 10 times in a row and
+`kscreen-doctor -o` is byte-identical before and after. ✅ **Met 2026-08-05**,
+run by the user, both `--rounds 1` and the full ten.
+
+Re-run it any time with:
 
 ```
-.venv/bin/python scripts/m4-verify.py --rounds 1    # try one round first
-.venv/bin/python scripts/m4-verify.py               # then the full ten
+.venv/bin/python scripts/m4-verify.py --rounds 1    # one round
+.venv/bin/python scripts/m4-verify.py               # the full ten
 ```
 
 Your screen will flicker and a second monitor will appear and vanish — that is
-the point. If anything goes wrong: `monlet --recover`. Only tick these boxes
-after *you* have seen it pass.
+the point. If anything goes wrong: `monlet --recover`.
 
-**Known risk:** if M1 Block C showed the output lingers after exit, this
-milestone grows — cleanup becomes its own sub-problem.
+**Known risk — did not materialise.** M1 Block C raised the possibility that
+the output lingers after exit, which would have made cleanup its own
+sub-problem. Ten live cycles left zero drift, so it does not.
 
 ---
 
@@ -482,8 +512,16 @@ killing the terminal doesn't kill the daemon.
       (never in the display snapshot file)
 - [ ] Exactly one remembered device; pairing a new one replaces it
 - [ ] Config toggle to disable remembering (default on)
-- [ ] Capture backend structure: `capture/base.py`, `registry.py`, chosen path;
-      leak test for `websockify`/`novnc`/`gstreamer` outside `capture/`
+- [ ] **FIRST, BEFORE ANY CAPTURE CODE EXISTS: extend `tests/test_leak.py` to
+      the capture strings** (`websockify`, `novnc`, `gstreamer`). It is ~3
+      lines and passes trivially while `capture/` is empty. **Do this as the
+      first commit of M6, not alongside the code.** Reason, learned the hard
+      way in M4: the KDE half of this rule was written *after* `state.py` and
+      `recover.py` already shipped, so it was incompatible with the codebase
+      on day one and had to be narrowed with an allowlist (D20). A rule that
+      arrives after the code it governs gets bent to fit. This one can arrive
+      first, so it should.
+- [ ] Capture backend structure: `capture/base.py`, `registry.py`, chosen path
 - [ ] **SECURITY — lock down the raw VNC port.** `krfb-virtualmonitor` has no
       bind-address option and listens on `0.0.0.0`, so the VNC port is exposed
       to the whole LAN behind only an 8-char-capped VNC password — bypassing the
@@ -688,6 +726,7 @@ Append one line per session. Newest at the bottom. Never rewrite history here.
 | 2026-08-04 | M3 | User ran the real recovery rehearsal for the first time: captured a real snapshot, broke the display for real with `kscreen-doctor output.HDMI-A-1.mode.640x480@60`, SSH'd in from a phone, and ran `monlet --recover`. First attempt failed with a Qt xcb-platform-plugin abort — `kscreen-doctor` needs `WAYLAND_DISPLAY` and a bare SSH shell doesn't set it, even though `XDG_RUNTIME_DIR` was already correct. Manually exporting `WAYLAND_DISPLAY=wayland-0` fixed it; recovery then ran and the user confirmed by eye the physical screen was back to `1920x1080@60`. This is a real finding from live testing, not a hypothetical — fixed properly in code rather than just documented as a manual step: `state.Snapshot` gained a `wayland_display` field, populated from `os.environ` at `capture()` time (the one moment it's known correct without guessing), and `recover.py` now passes it explicitly as `env=` to every `kscreen-doctor` call. Backward compatible — old snapshots without the field still parse (`.get()`, not `[]`) and recovery falls back to the current shell's environment exactly as before. Chose "record at capture time" over "detect at recovery time" specifically because it also resolves a multi-session ambiguity the user raised: with multiple concurrent Wayland sessions there is no safe way to guess the right one at recovery time, but the recorded value is unambiguously "the session `monlet` was actually watching." Two related gaps surfaced by the user in the same conversation and recorded (not built): `on` must snapshot on every run, not once (new M5 item), and the QR screen should print the `--recover` command (new M7 note). Tests-first as required: 17 new tests written and shown failing (`AttributeError`/`TypeError` on the not-yet-existing `wayland_display`/`env` params) before any implementation, then made to pass. Two test files split to stay under the 200-line cap (`test_output_info.py` out of `test_state.py`, `test_recover_degraded.py` out of `test_recover.py`), with a new `tests/conftest.py` holding the shared snapshot-builder helper so the two recover test files don't duplicate it. `make check`: 66 tests, lint and format clean. **Not yet done:** the automated fix itself — the snapshot carrying `WAYLAND_DISPLAY` so the manual export is no longer needed — has only been unit-tested, not re-run live end-to-end; the user reasonably inferred it should work since it runs the identical command that was manually verified, but that inference is recorded as such, not written up as a live pass. See D18 in `docs/DECISIONS.md`. |
 | 2026-08-04 | M3 | Second rehearsal, closing out M3. Fresh snapshot taken, display broken again the same way, and this time a **new** SSH session was opened deliberately (not reusing the first one) and checked with `echo $WAYLAND_DISPLAY` to confirm it printed nothing before proceeding — specifically so a leftover manually-exported value from the first rehearsal couldn't make the old, unfixed code look like it passed. Ran `monlet --recover` with no manual `WAYLAND_DISPLAY` export this time. Worked; user confirmed the physical screen was restored. Both the manual-workaround path and the automated fix are now verified live, not just unit-tested — D18 in `docs/DECISIONS.md` updated accordingly. **M3 marked `[x]`**: its "done when" bar (break the display, SSH in from a phone, run `--recover`, confirm back to normal) has now genuinely been met, twice, by the user, not asserted by the AI. One item inside M3 stays `[~]` on purpose and does not block the `[x]`: "works with the daemon dead" is true only by construction because M5 doesn't exist yet — there is nothing to actually be dead — and it cannot be tested for real until M5 exists. Recorded as a carried-forward caveat rather than silently absorbed into the milestone's completion. Next session starts M4 (display engine), per the roadmap's own working agreement of reading this file first and planning before editing. |
 | 2026-08-05 | M4 | Built the display engine in three commits: `runner.spawn()`, the `display/` seam, then the KDE Wayland backend. 163 tests green (from 66), `make check` clean, every file under the 200-line cap. **Nothing has touched a real display — all 163 use `FakeRunner`, so they prove which commands WOULD run, not that KDE accepts them.** M4 is `[~]`, not `[x]`; `scripts/m4-verify.py` is the user's step. Three doc corrections made in place per D14, all because the files on disk were wrong: BRIEF §5.10 specified an eight-method interface, but `snapshot()`/`restore()` duplicate `state.py`, which `--recover` already depends on and which the user verified live twice — now six methods (D19). The leak rule as written was never compatible with M3, which shipped `state.py` and `recover.py` calling `kscreen-doctor` directly before the seam existed; narrowed to code-only (comments exempt) plus a literal two-file allowlist, because `--recover` runs on SSH shells where `XDG_CURRENT_DESKTOP` is unset exactly like `WAYLAND_DISPLAY` was in D18 (D20). **The most useful thing this session was finding two of my own tests were fake.** The test named 'snapshot is written before anything is spawned' asserted on `fake.calls` and `fake.spawns` — separate lists, so they cannot show relative order. I injected the exact bug it guards against (snapshot moved to after the spawn) and it passed. Added `FakeRunner.timeline`, one ordered log of every command, plus a check that the snapshot file is really on disk at spawn time; re-injected the bug and 3 of 4 tests now fail where 1 did. Same class of error in the SIGTERM test: it only checked the process died, but `terminate()` escalates to SIGKILL, so it died either way — it passed against an injected SIGINT bug, and also raced the shell's `trap` setup. It now asserts on which signal actually arrived. Two more tests were passing because queued failures sat behind unused successes and were never reached. **A test that cannot fail is worse than no test, and I wrote four of them.** The file-size guard blocked me five times and the privacy guard twice; the privacy guard's second catch was a false positive where the credential keyword was assigned a *function call* rather than a literal — I restructured the call to pass a dict instead, rather than weakening the plugin. Worth knowing: the regex matches that keyword followed by any identifier, so it will likely fire again in M6 when the real VNC credential code lands. Tightening it to ignore call expressions and bare identifiers is a small, safe change if it gets irritating — but leave it noisy rather than quiet if in doubt. Position management turned out to need no code at all: KDE already places the output at 1920,0 and remembers hand-set positions by UUID, so `create()` deliberately never calls `set_position()`. |
+| 2026-08-05 | M4 | **User ran the live verification and M4 passed on the first attempt.** `scripts/m4-verify.py --rounds 1`, then the full ten rounds: every cycle created `Virtual-monlet`, resized across three aspect ratios, moved it, destroyed it, and `kscreen-doctor -o` came back byte-identical to the baseline both times. No orphaned processes, no leftover custom modes. **I had explicitly predicted this would fail on first contact with real hardware** — I wrote 'expect it to find something, the way M3 found the WAYLAND_DISPLAY bug' into the roadmap. It didn't. Logging that the prediction was wrong rather than quietly enjoying the pass: my confidence about where bugs would appear was miscalibrated, and a future session should weight my predictions accordingly. **Three M4 items deliberately left `[~]` rather than ticked.** Every round succeeded, so the error paths ('already running', 'failed to start', 'output never registered') ran exactly zero times; the unsupported-environment branches (X11, GNOME, wlroots) never executed because this is a KDE Wayland machine; and a fast machine cannot distinguish correct polling from a fixed sleep that happened to be long enough. Ticking all fifteen would have looked tidier and been false. Recorded two genuinely new facts in RESEARCH.md — ten cycles leave zero drift (Block C/F only ever tested ONE teardown, and leaks show up on repetition), and the `Virtual-monlet` name is stable across repeated recreation. Added an explicit M6 first-commit item: extend the leak test to the capture strings BEFORE any capture code exists, because the KDE half of that rule arrived after `state.py` and `recover.py` had already shipped and had to be bent with an allowlist to fit (D20). A rule that arrives after the code it governs gets bent; this one can arrive first. M4 marked `[x]` — the user ran it, not me. |
 ```
 
 ---
@@ -714,4 +753,6 @@ becoming a fossil.
 | 2026-08-05 | **Display seam is six methods, not eight.** BRIEF §5.10 and ARCHITECTURE.md corrected in place. | `snapshot()`/`restore()` would duplicate `state.py`, which `--recover` depends on and which was verified live twice. Every backend's copy would be identical — the signal §5.10 itself names as a wrong abstraction. See D19. |
 | 2026-08-05 | **Leak rule narrowed: code only, plus a two-file allowlist.** | As written it was never compatible with M3, which shipped `state.py`/`recover.py` calling `kscreen-doctor` before the seam existed. Routing recovery through `registry.py` would break `--recover` on SSH, where `XDG_CURRENT_DESKTOP` is unset — the same trap as D18. See D20. |
 | 2026-08-05 | **No position-management code written at all.** M4 listed it as two checkboxes. | Measured: KDE already places the output at `1920,0` and remembers hand-set positions by output UUID across teardown. BRIEF §5.5's 'don't fight me if I moved it' is satisfied by doing nothing. |
+| 2026-08-05 | **M4's 'known risk' (output lingers after exit) is closed, not carried forward.** | Ten live create/destroy cycles left zero drift and no orphaned processes. Cleanup does not become its own sub-problem. |
+| 2026-08-05 | **Capture-side leak test moved to M6's FIRST commit, ahead of any capture code.** | The KDE half of the same rule was written after `state.py`/`recover.py` shipped, so it was incompatible on day one and had to be narrowed with an allowlist (D20). Rules that arrive after their code get bent to fit. |
 ```

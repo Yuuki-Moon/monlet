@@ -172,6 +172,41 @@ OpenGL version string: 4.6 (Compatibility Profile) Mesa 26.1.6-arch3.1
 
 ---
 
+## M4 verification — ten create/destroy cycles (cachyos-desktop-wayland, 2026-08-05)
+
+Run by the user with `scripts/m4-verify.py`, from monlet's own code rather than
+hand-typed shell commands. One round first, then the full ten. This is the M4
+"done when" bar.
+
+- **Ten full create → resize → move → destroy cycles leave ZERO drift.**
+  `kscreen-doctor -o` was byte-identical to the pre-run baseline afterwards,
+  and no `krfb-virtualmonitor` or `websockify` processes were left running.
+  **This is new information, not a repeat of Block C/F**, which only ever
+  tested a *single* teardown. Resource leaks and state drift characteristically
+  show up on repetition rather than first use, so ten cycles is the measurement
+  that actually rules them out. Custom modes registered by `addCustomMode`
+  also left nothing behind — `Custom modes: None` afterwards.
+- **The output name is stable across recreation.** All ten rounds produced
+  `Virtual-monlet` for the same requested `--name monlet`. Block C established
+  the `Virtual-<name>` prefix from one launch; this confirms it does not drift,
+  gain a suffix, or collide with itself when created and destroyed repeatedly
+  in quick succession. Code may rely on matching the exact expected name.
+- **Both mode syntaxes work in sequence, live, ten times.** Thirty mode changes
+  in total (`addCustomMode` in dots/mHz, then `.mode.` in WxH@Hz) across three
+  aspect ratios: 1280x720, 1920x1080, 1024x768. All reported success.
+- **A 1-second settle between rounds was sufficient.** Not tuned or measured
+  precisely — it is deliberate slack, not a load-bearing delay, and it is not
+  evidence about how fast teardown actually is.
+
+**What this did NOT test, and must not be read as covering:** every round
+succeeded, so no error path ran even once — "port already in use", "process
+died at startup" and "output never registered" are still unit-tested only.
+Nor does it say anything about the unsupported-environment branches (X11,
+GNOME, wlroots), since this is a KDE Wayland machine. See the `[~]` items
+kept open in `docs/ROADMAP.md` M4.
+
+---
+
 ## Cursor — root cause and verified fix (cachyos-desktop-wayland, 2026-08-04)
 
 **Correction notice:** an earlier version of this file (and an earlier statement made mid-session) claimed the fix was "client-side cursor drawing from reported coordinates." **That was wrong** — it was a guess based on the brief's suggestion, made before actually reading the noVNC/libvncserver source or testing anything. This section replaces that claim with what was actually verified.
