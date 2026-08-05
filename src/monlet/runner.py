@@ -2,14 +2,23 @@
 
 WHY THIS MODULE EXISTS, AND WHY IT MATTERS MORE THAN IT LOOKS:
 
-This project's job is orchestrating external programs (krfb-virtualmonitor,
-kscreen-doctor, websockify). Some of those change the display configuration.
-If tests ran them for real, running the test suite could break the developer's
-screen.
+This project's job is orchestrating external programs. Some of those change
+the display configuration. If tests ran them for real, running the test suite
+could break the developer's screen.
 
 So every external command goes through here, and tests substitute a fake that
 records what *would* have run and returns canned output. Nothing else in the
 codebase may call subprocess directly — that is a bug, not a style preference.
+
+Two ways to run something, and picking the wrong one is the easy mistake:
+  run()   — start it and WAIT for it to finish. For commands that do a job
+            and exit.
+  spawn() — start it and keep going. For a process meant to stay alive until
+            we stop it, whose PID we record so --recover can kill it later.
+
+spawn() and its Spawned handle live in spawn.py (to keep both files under the
+200-line cap) and are re-exported here, so callers only ever import from
+`monlet.runner`.
 
 docs/BRIEF.md §6.8 calls this the single most important structural decision in
 the codebase, which is why it is written first.
@@ -20,34 +29,22 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from dataclasses import dataclass, field
 
+from .fake_runner import FakeRunner
+from .result import CommandNotFound, Result
+from .spawn import FakeSpawned, Spawned, spawn_process
 
-@dataclass(frozen=True)
-class Result:
-    """What happened when a command ran.
-
-    Frozen (immutable) so a caller cannot accidentally rewrite history — a
-    Result is a record of the past, not a mutable object.
-    """
-
-    command: list[str]
-    returncode: int
-    stdout: str
-    stderr: str
-
-    @property
-    def ok(self) -> bool:
-        """True if the command exited successfully (exit code 0)."""
-        return self.returncode == 0
-
-
-class CommandNotFound(Exception):
-    """Raised when the program to run is not installed.
-
-    Kept separate from a failed run: "websockify isn't installed" needs a very
-    different message from "websockify ran and returned an error".
-    """
+# Re-exported so nothing outside this module needs to know about the file
+# split. `from monlet.runner import FakeRunner` is the supported way to get
+# it, and every existing import in the project keeps working unchanged.
+__all__ = [
+    "CommandNotFound",
+    "FakeRunner",
+    "FakeSpawned",
+    "Result",
+    "Runner",
+    "Spawned",
+]
 
 
 class Runner:
@@ -71,9 +68,9 @@ class Runner:
         check:   if True, raise on a non-zero exit instead of returning it.
         env:     extra environment variables for the child process, MERGED
                  over the current environment (PATH etc. always survive).
-                 Used by --recover to set WAYLAND_DISPLAY for kscreen-doctor,
-                 since a bare SSH shell usually doesn't have it set. None
-                 (the default) runs with the environment unchanged.
+                 Used by --recover to set WAYLAND_DISPLAY for the display
+                 tool, since a bare SSH shell usually doesn't have it set.
+                 None (the default) runs with the environment unchanged.
         """
         if not command:
             raise ValueError("command must not be empty")
@@ -117,57 +114,27 @@ class Runner:
             )
         return result
 
+    def spawn(
+        self, command: list[str], *, env: dict[str, str] | None = None
+    ) -> Spawned:
+        """Start `command` in the background and return a handle to it.
+
+        Unlike run(), this does NOT wait. Use it for a process that stays
+        alive until we stop it — the returned handle carries the PID, which
+        goes into the display snapshot so --recover can kill it later.
+
+        Raises CommandNotFound if the program is not installed, matching
+        run()'s behaviour so callers only learn one error type.
+        """
+        try:
+            process = spawn_process(command, env)
+        except FileNotFoundError as exc:
+            raise CommandNotFound(
+                f"{command[0]!r} is not installed or not on PATH"
+            ) from exc
+
+        return Spawned(command=list(command), pid=process.pid, _process=process)
+
     def which(self, program: str) -> str | None:
         """Return the full path to `program`, or None if it is not installed."""
         return shutil.which(program)
-
-
-@dataclass
-class FakeRunner:
-    """A stand-in for Runner, for tests. Never touches the system.
-
-    Records every command it was asked to run so a test can assert on what
-    *would* have happened, and returns canned results.
-
-    TODO(M3): grow this as real command-running code appears. Keep it boring.
-    """
-
-    # Queued results, returned in order. If empty, a default success is used.
-    results: list[Result] = field(default_factory=list)
-    # Every command passed to run(), in order.
-    calls: list[list[str]] = field(default_factory=list)
-    # The `env` passed to each run() call, in the same order as `calls`, so
-    # tests can check index-by-index. A separate list (not folded into
-    # `calls`) so every existing `fake.calls == [...]` assertion in the test
-    # suite keeps working unchanged.
-    envs: list[dict[str, str] | None] = field(default_factory=list)
-    # Programs which which() should report as installed.
-    installed: set[str] = field(default_factory=set)
-
-    def run(
-        self,
-        command: list[str],
-        *,
-        timeout: float | None = 30.0,
-        check: bool = False,
-        env: dict[str, str] | None = None,
-    ) -> Result:
-        if not command:
-            raise ValueError("command must not be empty")
-
-        self.calls.append(list(command))
-        self.envs.append(env)
-
-        if self.results:
-            result = self.results.pop(0)
-        else:
-            result = Result(command=list(command), returncode=0, stdout="", stderr="")
-
-        if check and not result.ok:
-            raise RuntimeError(
-                f"command failed ({result.returncode}): {' '.join(command)}"
-            )
-        return result
-
-    def which(self, program: str) -> str | None:
-        return f"/usr/bin/{program}" if program in self.installed else None
