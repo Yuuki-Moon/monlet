@@ -1,58 +1,16 @@
-"""Tests for recover.run_recovery() — the --recover emergency path.
+"""Tests for recover.run_recovery() — the happy-path steps.
 
 Every test uses FakeRunner, never a real subprocess or real display command.
-See .opencode/skills/display-safety/SKILL.md. run_recovery() must never raise
-— a broken step still has to let the remaining steps run and still has to
-print a report, per docs/BRIEF.md §5.3.
+See .opencode/skills/display-safety/SKILL.md. Degrade-gracefully (partial
+failure) cases live in tests/test_recover_degraded.py — kept apart so each
+file stays small. Shared fixtures/helpers are in tests/conftest.py.
 """
 
 from __future__ import annotations
 
-import pytest
-
+from conftest import a_snapshot, joined_calls
 from monlet import recover, state
-from monlet.runner import FakeRunner, Result
-
-
-@pytest.fixture(autouse=True)
-def redirect_xdg_dirs(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
-
-
-def a_snapshot(**overrides) -> state.Snapshot:
-    """A realistic snapshot: one real output, one leftover virtual one."""
-    defaults = dict(
-        outputs=[
-            state.OutputInfo(
-                name="HDMI-A-1",
-                enabled=True,
-                width=1920,
-                height=1080,
-                refresh_rate=60,
-                mode_name="1920x1080@60",
-                x=0,
-                y=0,
-            ),
-            state.OutputInfo(
-                name="Virtual-testscreen",
-                enabled=True,
-                width=1280,
-                height=720,
-                refresh_rate=60,
-                mode_name="1280x720@60",
-                x=1920,
-                y=0,
-            ),
-        ],
-        pids=[4242],
-    )
-    defaults.update(overrides)
-    return state.Snapshot(**defaults)
-
-
-def joined_calls(fake: FakeRunner) -> list[str]:
-    return [" ".join(c) for c in fake.calls]
+from monlet.runner import FakeRunner
 
 
 class TestNoSnapshot:
@@ -139,58 +97,28 @@ class TestFullRecovery:
         assert len(report) >= 4
         assert all(isinstance(line, str) for line in report)
 
+    def test_kscreen_doctor_calls_use_the_snapshot_wayland_display(self):
+        # kscreen-doctor needs WAYLAND_DISPLAY to reach the compositor. Over
+        # SSH the shell running --recover usually doesn't have it set, so we
+        # reuse the value recorded at capture time instead of guessing.
+        state.write(a_snapshot(wayland_display="wayland-0"))
+        fake = FakeRunner()
 
-class TestDegradesGracefully:
-    def test_a_failed_restore_command_does_not_block_the_disable_step(self):
-        # docs/BRIEF.md §5.3: "if step 3 fails it still attempts steps 4 and 5".
-        state.write(a_snapshot())
-        fake = FakeRunner(
-            results=[
-                Result(command=[], returncode=1, stdout="", stderr="boom"),  # kill pid
-                Result(
-                    command=[], returncode=1, stdout="", stderr="boom"
-                ),  # pkill krfb
-                Result(
-                    command=[], returncode=1, stdout="", stderr="boom"
-                ),  # pkill websockify
-                Result(
-                    command=[], returncode=1, stdout="", stderr="boom"
-                ),  # restore mode/pos
-            ]
-        )
+        recover.run_recovery(fake)
 
-        report = recover.run_recovery(fake)
+        for call, env in zip(fake.calls, fake.envs, strict=True):
+            if call[0] == "kscreen-doctor":
+                assert env == {"WAYLAND_DISPLAY": "wayland-0"}
 
-        joined = joined_calls(fake)
-        assert any("output.Virtual-testscreen.disable" in c for c in joined)
-        assert any("recovery finished" in line.lower() for line in report)
+    def test_no_env_override_when_snapshot_predates_this_field(self):
+        # An old snapshot (or one from state.Snapshot()'s default) has no
+        # recorded WAYLAND_DISPLAY. Recovery must still run using whatever
+        # the current shell already has, not crash or force an empty env.
+        state.write(a_snapshot(wayland_display=None))
+        fake = FakeRunner()
 
-    def test_an_already_dead_pid_is_reported_not_raised(self):
-        state.write(a_snapshot(pids=[999999]))
-        fake = FakeRunner(
-            results=[
-                Result(command=[], returncode=1, stdout="", stderr="No such process")
-            ]
-        )
+        recover.run_recovery(fake)
 
-        report = recover.run_recovery(fake)
-
-        assert any("999999" in line for line in report)
-
-    def test_run_recovery_never_raises_even_on_total_failure(self):
-        # No snapshot, and every single command fails. The function itself
-        # must still return a report rather than propagate an exception —
-        # this is the whole point of --recover being usable when everything
-        # else is broken.
-        fake = FakeRunner(
-            results=[
-                Result(
-                    command=[], returncode=1, stdout="", stderr="everything is on fire"
-                )
-            ]
-        )
-
-        report = recover.run_recovery(fake)
-
-        assert isinstance(report, list)
-        assert len(report) > 0
+        for call, env in zip(fake.calls, fake.envs, strict=True):
+            if call[0] == "kscreen-doctor":
+                assert env is None

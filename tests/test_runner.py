@@ -76,6 +76,23 @@ class TestRunner:
     def test_which_returns_none_for_missing_program(self):
         assert Runner().which("monlet-definitely-not-a-real-program") is None
 
+    def test_env_overrides_are_visible_to_the_command(self):
+        # --recover needs to set WAYLAND_DISPLAY for kscreen-doctor when it
+        # runs over SSH, where the shell doesn't have it set. This confirms
+        # the override actually reaches the child process.
+        result = Runner().run(
+            ["sh", "-c", "echo $MONLET_TEST_VAR"], env={"MONLET_TEST_VAR": "hello"}
+        )
+        assert result.stdout.strip() == "hello"
+
+    def test_env_override_does_not_erase_the_rest_of_the_environment(self):
+        # Merging over os.environ, not replacing it — PATH etc. must survive,
+        # or "sh" itself might not even be found.
+        result = Runner().run(
+            ["sh", "-c", "echo $PATH"], env={"MONLET_TEST_VAR": "hello"}
+        )
+        assert result.stdout.strip() != ""
+
 
 class TestFakeRunner:
     """The fake is what keeps the test suite away from the real display."""
@@ -127,3 +144,13 @@ class TestFakeRunner:
         for name in ("run", "which"):
             assert hasattr(Runner, name)
             assert hasattr(FakeRunner, name)
+
+    def test_records_the_env_passed_to_each_call(self):
+        # A separate parallel list, not folded into `calls`, so every
+        # existing `fake.calls == [...]` assertion in the test suite keeps
+        # working unchanged.
+        fake = FakeRunner()
+        fake.run(["kscreen-doctor", "-o"])
+        fake.run(["kscreen-doctor", "-j"], env={"WAYLAND_DISPLAY": "wayland-0"})
+
+        assert fake.envs == [None, {"WAYLAND_DISPLAY": "wayland-0"}]

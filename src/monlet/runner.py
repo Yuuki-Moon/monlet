@@ -17,6 +17,7 @@ the codebase, which is why it is written first.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -58,6 +59,7 @@ class Runner:
         *,
         timeout: float | None = 30.0,
         check: bool = False,
+        env: dict[str, str] | None = None,
     ) -> Result:
         """Run `command` and wait for it to finish.
 
@@ -67,9 +69,16 @@ class Runner:
         timeout: seconds before giving up. None waits forever — only use that
                  for something known to be fast.
         check:   if True, raise on a non-zero exit instead of returning it.
+        env:     extra environment variables for the child process, MERGED
+                 over the current environment (PATH etc. always survive).
+                 Used by --recover to set WAYLAND_DISPLAY for kscreen-doctor,
+                 since a bare SSH shell usually doesn't have it set. None
+                 (the default) runs with the environment unchanged.
         """
         if not command:
             raise ValueError("command must not be empty")
+
+        merged_env = {**os.environ, **env} if env else None
 
         try:
             completed = subprocess.run(  # noqa: S603 - list form, shell=False
@@ -78,6 +87,7 @@ class Runner:
                 text=True,
                 timeout=timeout,
                 check=False,  # we handle failure ourselves, see `check` below
+                env=merged_env,
             )
         except FileNotFoundError as exc:
             raise CommandNotFound(
@@ -126,6 +136,11 @@ class FakeRunner:
     results: list[Result] = field(default_factory=list)
     # Every command passed to run(), in order.
     calls: list[list[str]] = field(default_factory=list)
+    # The `env` passed to each run() call, in the same order as `calls`, so
+    # tests can check index-by-index. A separate list (not folded into
+    # `calls`) so every existing `fake.calls == [...]` assertion in the test
+    # suite keeps working unchanged.
+    envs: list[dict[str, str] | None] = field(default_factory=list)
     # Programs which which() should report as installed.
     installed: set[str] = field(default_factory=set)
 
@@ -135,11 +150,13 @@ class FakeRunner:
         *,
         timeout: float | None = 30.0,
         check: bool = False,
+        env: dict[str, str] | None = None,
     ) -> Result:
         if not command:
             raise ValueError("command must not be empty")
 
         self.calls.append(list(command))
+        self.envs.append(env)
 
         if self.results:
             result = self.results.pop(0)

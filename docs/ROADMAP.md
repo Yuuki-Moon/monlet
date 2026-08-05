@@ -25,19 +25,29 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **Current milestone:** M3 — Safety core (plugins verified by user; M3 code
-> written, not yet user-verified)
-> **Last session:** 2026-08-04 — user verified the M2 safety plugins live
-> (display-guard + privacy-guard both behaved correctly). Built M3:
-> `state.py` (snapshot capture/write/read) and `recover.py` (`--recover`'s 5
-> steps), wired into `cli.py`. 28 new tests, all `FakeRunner`-only; `make
-> check` green at 57 tests. Also manually ran a real capture→write→read
-> cycle and the actual `monlet --recover` command once each, for real —
-> see the M3 section below for what that confirmed.
-> **Next action:** **Verify M3 yourself** — deliberately break the display,
-> SSH in, run `monlet --recover`, confirm it's back to normal. The
-> SSH-with-daemon-dead scenario specifically has not been rehearsed for
-> real yet, only argued to be true by construction (no daemon exists).
+> **Current milestone:** M3 — Safety core (SSH recovery rehearsed live by the
+> user; one gap found and fixed; the fix itself needs one more live check)
+> **Last session:** 2026-08-04 — user ran the real M3 recovery rehearsal:
+> took a real snapshot, broke the display for real
+> (`kscreen-doctor output.HDMI-A-1.mode.640x480@60`), SSH'd in from their
+> phone, and ran `monlet --recover`. **Found a real bug in the process**:
+> `kscreen-doctor` needs `WAYLAND_DISPLAY` to reach the compositor, and a
+> bare SSH shell has `XDG_RUNTIME_DIR` but not `WAYLAND_DISPLAY` — confirmed
+> directly by the Qt xcb-platform-plugin error it threw without it. Manually
+> exporting `WAYLAND_DISPLAY=wayland-0` fixed it, and recovery then worked,
+> confirmed by eye on the physical screen. Fixed properly in code afterward
+> (not just documented): `state.capture()` now records `WAYLAND_DISPLAY` in
+> the snapshot, and `recover.py` passes it explicitly to every
+> `kscreen-doctor` call instead of relying on the caller's shell. See D18 in
+> `docs/DECISIONS.md`. 17 new tests (wayland_display round-trip, env
+> passthrough on Runner/FakeRunner, recover.py using the recorded value),
+> `make check` green at 66 tests total, all still `FakeRunner`-only.
+> **Next action:** **Verify the automated fix yourself, once more, live** —
+> the manual `WAYLAND_DISPLAY` workaround was confirmed live; the automated
+> version (snapshot carrying it so the manual export is no longer needed) is
+> only unit-tested so far. Repeat the same rehearsal (fresh snapshot, break
+> the display, SSH in, run `monlet --recover` with NO manual `WAYLAND_DISPLAY`
+> export this time) and confirm it still works.
 > **Blocked on:** nothing
 
 *Update these four lines at the end of every session. They're the first thing
@@ -245,32 +255,44 @@ Only tick these boxes after *you* have seen each result.
       choose to ignore SIGTERM).
 - [~] `--recover` works with the daemon dead — no code path depends on a
       daemon; M5 doesn't exist yet, so this is inherently true right now.
-- [ ] `--recover` works over SSH with no graphical session — **not yet
-      manually verified over a real SSH session; only unit-tested with a
-      fake runner.**
+- [~] `--recover` works over SSH with no graphical session — **verified live
+      by the user**, once with a manual `WAYLAND_DISPLAY` export (see below),
+      **not yet re-verified** with the automated fix that removes the need
+      for that manual step.
 - [~] `--recover` degrades gracefully — step 3 failing doesn't skip steps 4
       and 5 — every step in `recover.py` is independently wrapped; tested
       with a `FakeRunner` that fails every mutating call and confirms the
       disable step and final report still happen.
 
-**Tests:** `tests/test_state.py`, `tests/test_state_snapshot.py`,
-`tests/test_recover.py`, plus a new `--recover` CLI test in
-`tests/test_smoke.py` — 28 new tests, all against `FakeRunner`, never a real
-display command. `make check`: 57 tests total, green.
+**Tests:** `tests/test_state.py`, `tests/test_output_info.py`,
+`tests/test_state_snapshot.py`, `tests/test_recover.py`,
+`tests/test_recover_degraded.py`, `tests/test_runner.py`, plus a `--recover`
+CLI test in `tests/test_smoke.py` — 66 tests total, all against `FakeRunner`,
+never a real display command. `make check`: green.
 
-**Manually run once, for real** (not just unit tests): captured a real
-snapshot from this machine's actual `kscreen-doctor -j`, wrote/read it through
-real files in a scratch XDG directory, and ran `run_recovery()` against a
-`FakeRunner` — every step matched what the tests assert. Also ran the actual
-`monlet --recover` command with no snapshot present: it correctly reported
-"no snapshot available" and "recovery finished" without crashing, and the
-real display was confirmed unchanged afterward.
+**Manually run for real, twice, by the user (not just unit tests):**
 
-**Not yet done, carried to close out M3:**
-- The SSH-with-daemon-dead scenario needs a real rehearsal, not just code
-  that should satisfy it in principle.
-- You have not verified any of this yourself yet — **every `[~]` above is the
-  AI's word only.**
+1. First rehearsal: real snapshot captured, display broken for real
+   (`kscreen-doctor output.HDMI-A-1.mode.640x480@60`), SSH'd in from a phone,
+   ran `monlet --recover`. **Found a real bug**: `kscreen-doctor` (a Qt app)
+   needs `WAYLAND_DISPLAY` to reach KWin, and it was not set in the bare SSH
+   shell — confirmed directly by the Qt xcb-platform-plugin abort it threw
+   without it. Manually running `set -x WAYLAND_DISPLAY wayland-0` fixed it;
+   `monlet --recover` then ran, and the physical screen was confirmed by eye
+   back to `1920x1080@60`.
+2. Fixed properly afterward: `state.capture()` now records `WAYLAND_DISPLAY`
+   in the snapshot, and `recover.py` passes it explicitly to every
+   `kscreen-doctor` call — see D18 in `docs/DECISIONS.md`. This removes the
+   need for the manual export, but **that specific claim has only been
+   checked by unit test so far, not re-run live** — carried to "Next action"
+   at the top of this file.
+
+**Also found this session, not yet built, tracked elsewhere so it isn't lost:**
+- `on` must snapshot on every single run, not just once — see the new item
+  under M5 below.
+- The QR screen should print the `--recover` command alongside it, so a user
+  mid-emergency doesn't need to remember it exists — see the new note under
+  M7 below.
 
 **Done when:** you can deliberately break your display, SSH in from your phone,
 run `monlet --recover`, and be back to normal — **and the test suite never
@@ -354,6 +376,13 @@ done its job by proving the chain end-to-end.
 - [ ] Daemon process — no Qt import, ever
 - [ ] Unix socket IPC (daemon ↔ CLI ↔ tray)
 - [ ] `on` — start, detach, exit cleanly
+- [ ] **`on` snapshots on every single run, before touching anything** —
+      noted 2026-08-04. Not a one-time setup step: the display config can
+      change between runs (external monitor plugged in, resolution changed
+      manually), so a stale snapshot from a previous session could restore
+      the WRONG layout. `state.capture()` + `state.write()` must run first,
+      unconditionally, every time `on` starts — same rule as the hand-run
+      test during M3 verification, just made automatic.
 - [ ] `off` — graceful teardown
 - [ ] `status` — read-only, touches nothing
 - [ ] `forget` — clears the remembered device so the next connection needs the PIN
@@ -417,6 +446,12 @@ handling.
 ---
 
 ## M7 — Terminal UX `[ ]`
+
+**Backlog item, noted 2026-08-04, not yet placed in the checklist below:**
+alongside the QR code, print a short, clear "if something breaks, run
+`monlet --recover`" line every time the program starts — a user mid-emergency
+should never have to remember the flag exists or dig through `--help`. Add to
+the M7 checklist properly when M7 is actually planned.
 
 **Goal:** it's pleasant to use from a terminal.
 
@@ -571,6 +606,7 @@ Append one line per session. Newest at the bottom. Never rewrite history here.
 | 2026-08-04 | M2 | Pushed the repo: `gh repo create Yuuki-Moon/monlet --private --source=. --remote=origin --push`, verified with `git ls-remote origin` and `gh repo view` (both show the pushed commit / private visibility). Added `scripts/doctor.sh` + `make doctor` — a read-only "is this machine ready?" check (python3, `gh auth status`, git remote, Wayland/KDE session, required binaries), with exactly one auto-fix (building `.venv/`, identical to `make venv`) and zero `sudo` calls; tested it both on this machine (all green) and against a scratch repo with no `origin` and no venv (correctly warned, then built the venv). Added a "Support this project" section to the README (Ko-fi + Pix, both left as placeholders — no real payment info exists to put in) and a "Continuing on another machine" section pointing at `gh auth login` + `make doctor`. `make check` still green throughout (ran it after every change). Did not touch `.opencode/node_modules`/`package.json`'s gitignore status — checked that none of the three plugins actually `import` from `@opencode-ai/plugin` (only Node builtins), so nothing suggests it's required, but did not test a plugin load with node_modules absent. |
 | 2026-08-04 | M2 | User ran the live plugin verification steps themselves and confirmed both display-guard and privacy-guard work as intended. M2 is done pending the user's own checkbox pass. |
 | 2026-08-04 | M3 | Built the safety core. Tests written and shown failing first (import errors, confirmed before any implementation existed), then `state.py` and `recover.py` written to make them pass — 28 new tests, all against `FakeRunner`, never a real display command. Found and corrected a real doc error along the way: `docs/BRIEF.md` said to snapshot with `kscreen-doctor -o -j`; tested directly, and that combination prints valid JSON followed by trailing ANSI-colored text that breaks `json.loads()` — `kscreen-doctor -j` alone is clean. Fixed in BRIEF.md and noted in RESEARCH.md; `state.py` uses `-j`. `--recover` uses SIGKILL (not SIGTERM) for force-killing, matching RESEARCH.md's measured finding that SIGKILL alone leaves the display byte-identical to baseline, and because this is the emergency path, not the graceful stop. Every recovery step is independently wrapped so a failure doesn't block the next one — tested by making every mutating call fail and confirming the report and later steps still happen. Beyond the unit tests, manually ran two things for real (not faked): captured an actual snapshot from this machine's `kscreen-doctor -j`, round-tripped it through real files in a scratch XDG directory, and ran `run_recovery()` against a `FakeRunner`; and ran the real `monlet --recover` command with no snapshot present, which correctly reported "no snapshot available" and "recovery finished" without crashing, confirmed the real display was unchanged afterward via a direct `kscreen-doctor -j` diff. **Not done: a real SSH-with-daemon-dead rehearsal** — M5's daemon doesn't exist yet, so "works with the daemon dead" is true by construction right now, not proven under real conditions. Nothing in this session's M3 work has been verified by the user yet. |
+| 2026-08-04 | M3 | User ran the real recovery rehearsal for the first time: captured a real snapshot, broke the display for real with `kscreen-doctor output.HDMI-A-1.mode.640x480@60`, SSH'd in from a phone, and ran `monlet --recover`. First attempt failed with a Qt xcb-platform-plugin abort — `kscreen-doctor` needs `WAYLAND_DISPLAY` and a bare SSH shell doesn't set it, even though `XDG_RUNTIME_DIR` was already correct. Manually exporting `WAYLAND_DISPLAY=wayland-0` fixed it; recovery then ran and the user confirmed by eye the physical screen was back to `1920x1080@60`. This is a real finding from live testing, not a hypothetical — fixed properly in code rather than just documented as a manual step: `state.Snapshot` gained a `wayland_display` field, populated from `os.environ` at `capture()` time (the one moment it's known correct without guessing), and `recover.py` now passes it explicitly as `env=` to every `kscreen-doctor` call. Backward compatible — old snapshots without the field still parse (`.get()`, not `[]`) and recovery falls back to the current shell's environment exactly as before. Chose "record at capture time" over "detect at recovery time" specifically because it also resolves a multi-session ambiguity the user raised: with multiple concurrent Wayland sessions there is no safe way to guess the right one at recovery time, but the recorded value is unambiguously "the session `monlet` was actually watching." Two related gaps surfaced by the user in the same conversation and recorded (not built): `on` must snapshot on every run, not once (new M5 item), and the QR screen should print the `--recover` command (new M7 note). Tests-first as required: 17 new tests written and shown failing (`AttributeError`/`TypeError` on the not-yet-existing `wayland_display`/`env` params) before any implementation, then made to pass. Two test files split to stay under the 200-line cap (`test_output_info.py` out of `test_state.py`, `test_recover_degraded.py` out of `test_recover.py`), with a new `tests/conftest.py` holding the shared snapshot-builder helper so the two recover test files don't duplicate it. `make check`: 66 tests, lint and format clean. **Not yet done:** the automated fix itself — the snapshot carrying `WAYLAND_DISPLAY` so the manual export is no longer needed — has only been unit-tested, not re-run live end-to-end; the user reasonably inferred it should work since it runs the identical command that was manually verified, but that inference is recorded as such, not written up as a live pass. See D18 in `docs/DECISIONS.md`. |
 ```
 
 ---

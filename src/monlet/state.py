@@ -86,11 +86,21 @@ class OutputInfo:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """Everything --recover needs: what the outputs looked like, and what
-    processes we spawned."""
+    """Everything --recover needs: what the outputs looked like, what
+    processes we spawned, and which compositor session we were talking to."""
 
     outputs: list[OutputInfo] = field(default_factory=list)
     pids: list[int] = field(default_factory=list)
+    # The WAYLAND_DISPLAY value active at capture time (e.g. "wayland-0").
+    # --recover runs kscreen-doctor, which needs this to reach the
+    # compositor — but a bare SSH session usually does NOT have it set in
+    # its own shell (measured directly: kscreen-doctor aborts with a Qt
+    # platform-plugin error without it). Recording it here, at the one
+    # moment we know it's correct, means --recover never has to guess later.
+    # None for snapshots taken before this field existed, or if the
+    # environment variable was unset for some other reason — recovery falls
+    # back to whatever the current shell already has in that case.
+    wayland_display: str | None = None
 
 
 def capture(runner: Runner, *, pids: list[int] | None = None) -> Snapshot:
@@ -115,7 +125,11 @@ def capture(runner: Runner, *, pids: list[int] | None = None) -> Snapshot:
             f"could not parse kscreen-doctor output: {exc}"
         ) from exc
 
-    return Snapshot(outputs=outputs, pids=list(pids or []))
+    return Snapshot(
+        outputs=outputs,
+        pids=list(pids or []),
+        wayland_display=os.environ.get("WAYLAND_DISPLAY"),
+    )
 
 
 def _to_json(snapshot: Snapshot) -> str:
@@ -125,7 +139,13 @@ def _to_json(snapshot: Snapshot) -> str:
 def _from_json(text: str) -> Snapshot:
     raw = json.loads(text)
     outputs = [OutputInfo(**o) for o in raw["outputs"]]
-    return Snapshot(outputs=outputs, pids=raw["pids"])
+    # .get(), not ["wayland_display"]: a snapshot written before this field
+    # existed has no such key, and it must still load rather than raise.
+    return Snapshot(
+        outputs=outputs,
+        pids=raw["pids"],
+        wayland_display=raw.get("wayland_display"),
+    )
 
 
 def _atomic_write(path, text: str) -> None:

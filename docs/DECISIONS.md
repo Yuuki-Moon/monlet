@@ -293,3 +293,46 @@ Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected �
   unknown** — degrade gracefully rather than failing hard, and do not assume a
   current browser. Worth testing against the oldest device actually available
   before v1.0.
+
+## D18 — Snapshot records `WAYLAND_DISPLAY`, not just the display layout
+
+- **Date:** 2026-08-04 · **Status:** Settled (M3)
+- **Decision:** `state.Snapshot` gained a `wayland_display: str | None` field,
+  captured from `os.environ.get("WAYLAND_DISPLAY")` at `state.capture()` time.
+  `recover.py` passes it as an explicit `env={"WAYLAND_DISPLAY": ...}` override
+  to every `kscreen-doctor` call it makes, instead of relying on the calling
+  shell's own environment.
+- **Why:** found by the user's own live M3 verification, not by inspection.
+  `kscreen-doctor` (a Qt app) needs `WAYLAND_DISPLAY` to reach the KWin
+  compositor. A plain SSH session has `XDG_RUNTIME_DIR` set but **not**
+  `WAYLAND_DISPLAY` — confirmed directly: the command aborted with a Qt
+  xcb-platform-plugin error until `WAYLAND_DISPLAY=wayland-0` was exported by
+  hand. Since `--recover`'s whole purpose is working over exactly this kind of
+  bare SSH session (see M3's "done when"), this was a real gap, not a
+  hypothetical one.
+- **Why record it at capture time instead of detecting it during recovery:**
+  `capture()` only ever runs during a live, working desktop session — the one
+  moment the correct value is knowable with certainty. Recovery may run much
+  later, possibly with the desktop session in a worse state. Recording once and
+  reusing avoids guessing (e.g. scanning `$XDG_RUNTIME_DIR` for `wayland-*`
+  sockets) at exactly the moment things are already broken. It also sidesteps
+  ambiguity if a machine ever has multiple concurrent Wayland sessions: the
+  recorded session is unambiguously "the one `monlet` was watching," not a
+  guess.
+- **Backward compatible:** old snapshots without the field parse fine
+  (`raw.get("wayland_display")`, not `raw["wayland_display"]`) and `--recover`
+  falls back to the current shell's own environment when the field is `None` —
+  identical to the pre-fix behavior, no regression.
+- **Verified:** the *manual* workaround (`set -x WAYLAND_DISPLAY wayland-0`
+  before `monlet --recover`) was run for real, live, over a real SSH session,
+  by the user, with a real broken display, and confirmed by eye that the
+  physical screen was restored. The *automated* version — the snapshot
+  carrying the value so the manual export is no longer needed — is covered by
+  unit tests only so far (`tests/test_recover.py`,
+  `tests/test_state_snapshot.py`); not yet re-run live end-to-end. Logically
+  equivalent, but flagged here rather than silently assumed identical. Carry
+  into the M3 roadmap section as the next thing to verify live.
+- **Also noted, not yet built:** two related gaps found in the same session,
+  recorded in `docs/ROADMAP.md`'s M5 and M7 sections rather than here — `on`
+  must snapshot on every run (not just once), and the QR screen must print the
+  `--recover` command so a user mid-emergency doesn't need to know it exists.

@@ -1,177 +1,119 @@
-"""Tests for state.OutputInfo and state.capture().
+"""Tests for state.capture() — asking kscreen-doctor for the whole snapshot.
 
 Every test uses FakeRunner, never a real subprocess. See
 .opencode/skills/display-safety/SKILL.md: a test that touches a real display
 is always wrong, even if green.
 
-Write/read (the on-disk snapshot file) is tested separately in
-tests/test_state_snapshot.py — kept apart so each file stays small.
+OutputInfo (parsing one output entry) is tested separately in
+tests/test_output_info.py. Write/read (the on-disk snapshot file) is tested
+in tests/test_state_snapshot.py — kept apart so each file stays small.
 """
 
 from __future__ import annotations
-
-import json
 
 import pytest
 
 from monlet import state
 from monlet.runner import FakeRunner, Result
+from test_output_info import SAMPLE_KSCREEN_JSON
 
-# A trimmed but real shape of `kscreen-doctor -j` output — one real output,
-# one already-existing virtual output (as if a previous run left one behind).
-# Field names and nesting copied from a real capture, not guessed.
-SAMPLE_KSCREEN_JSON = json.dumps(
-    {
-        "outputs": [
-            {
-                "name": "HDMI-A-1",
-                "enabled": True,
-                "connected": True,
-                "pos": {"x": 0, "y": 0},
-                "currentModeId": "1",
-                "modes": [
-                    {
-                        "id": "1",
-                        "name": "1920x1080@60",
-                        "refreshRate": 60,
-                        "size": {"width": 1920, "height": 1080},
-                    }
-                ],
-            },
-            {
-                "name": "Virtual-testscreen",
-                "enabled": True,
-                "connected": True,
-                "pos": {"x": 1920, "y": 0},
-                "currentModeId": "2",
-                "modes": [
-                    {
-                        "id": "2",
-                        "name": "1280x720@60",
-                        "refreshRate": 60,
-                        "size": {"width": 1280, "height": 720},
-                    }
-                ],
-            },
+
+def test_parses_outputs_from_kscreen_doctor_j():
+    fake = FakeRunner(
+        results=[
+            Result(command=[], returncode=0, stdout=SAMPLE_KSCREEN_JSON, stderr="")
         ]
-    }
-)
+    )
+
+    snapshot = state.capture(fake)
+
+    assert len(snapshot.outputs) == 2
+    assert snapshot.outputs[0].name == "HDMI-A-1"
+    assert snapshot.outputs[1].name == "Virtual-testscreen"
 
 
-class TestOutputInfo:
-    def test_from_kscreen_dict_reads_the_active_mode(self):
-        raw = json.loads(SAMPLE_KSCREEN_JSON)["outputs"][0]
-        info = state.OutputInfo.from_kscreen_dict(raw)
+def test_calls_kscreen_doctor_dash_j_not_dash_o_dash_j():
+    # -o -j appends trailing ANSI text that breaks json.load() — verified
+    # directly, see RESEARCH.md. -j alone is clean JSON. Getting this
+    # command wrong silently breaks every snapshot.
+    fake = FakeRunner(
+        results=[
+            Result(command=[], returncode=0, stdout=SAMPLE_KSCREEN_JSON, stderr="")
+        ]
+    )
 
-        assert info.name == "HDMI-A-1"
-        assert info.enabled is True
-        assert info.width == 1920
-        assert info.height == 1080
-        assert info.refresh_rate == 60
-        assert info.x == 0
-        assert info.y == 0
+    state.capture(fake)
 
-    def test_from_kscreen_dict_keeps_the_exact_mode_name_string(self):
-        # mode_name is stored verbatim ("1920x1080@60") because that exact
-        # string is also the syntax kscreen-doctor expects to restore a mode
-        # — reusing it avoids reformatting a refresh rate that can be a long
-        # float (e.g. 59.939998626708984, seen in a real capture).
-        raw = json.loads(SAMPLE_KSCREEN_JSON)["outputs"][0]
-        info = state.OutputInfo.from_kscreen_dict(raw)
-
-        assert info.mode_name == "1920x1080@60"
-
-    def test_is_virtual_detects_the_krfb_naming_convention(self):
-        real = state.OutputInfo(
-            name="HDMI-A-1",
-            enabled=True,
-            width=1920,
-            height=1080,
-            refresh_rate=60,
-            mode_name="1920x1080@60",
-            x=0,
-            y=0,
-        )
-        virtual = state.OutputInfo(
-            name="Virtual-testscreen",
-            enabled=True,
-            width=1280,
-            height=720,
-            refresh_rate=60,
-            mode_name="1280x720@60",
-            x=1920,
-            y=0,
-        )
-        assert real.is_virtual is False
-        assert virtual.is_virtual is True
+    assert fake.calls == [["kscreen-doctor", "-j"]]
 
 
-class TestCapture:
-    def test_parses_outputs_from_kscreen_doctor_j(self):
-        fake = FakeRunner(
-            results=[
-                Result(command=[], returncode=0, stdout=SAMPLE_KSCREEN_JSON, stderr="")
-            ]
-        )
+def test_records_the_given_pids():
+    fake = FakeRunner(
+        results=[
+            Result(command=[], returncode=0, stdout=SAMPLE_KSCREEN_JSON, stderr="")
+        ]
+    )
 
-        snapshot = state.capture(fake)
+    snapshot = state.capture(fake, pids=[1234, 5678])
 
-        assert len(snapshot.outputs) == 2
-        assert snapshot.outputs[0].name == "HDMI-A-1"
-        assert snapshot.outputs[1].name == "Virtual-testscreen"
+    assert snapshot.pids == [1234, 5678]
 
-    def test_calls_kscreen_doctor_dash_j_not_dash_o_dash_j(self):
-        # -o -j appends trailing ANSI text that breaks json.load() — verified
-        # directly, see RESEARCH.md. -j alone is clean JSON. Getting this
-        # command wrong silently breaks every snapshot.
-        fake = FakeRunner(
-            results=[
-                Result(command=[], returncode=0, stdout=SAMPLE_KSCREEN_JSON, stderr="")
-            ]
-        )
 
+def test_defaults_to_no_pids():
+    fake = FakeRunner(
+        results=[
+            Result(command=[], returncode=0, stdout=SAMPLE_KSCREEN_JSON, stderr="")
+        ]
+    )
+
+    snapshot = state.capture(fake)
+
+    assert snapshot.pids == []
+
+
+def test_raises_on_command_failure():
+    fake = FakeRunner(
+        results=[Result(command=[], returncode=1, stdout="", stderr="no session bus")]
+    )
+
+    with pytest.raises(state.SnapshotUnavailable):
         state.capture(fake)
 
-        assert fake.calls == [["kscreen-doctor", "-j"]]
 
-    def test_records_the_given_pids(self):
-        fake = FakeRunner(
-            results=[
-                Result(command=[], returncode=0, stdout=SAMPLE_KSCREEN_JSON, stderr="")
-            ]
-        )
+def test_raises_on_unparseable_json():
+    fake = FakeRunner(
+        results=[Result(command=[], returncode=0, stdout="not json at all", stderr="")]
+    )
 
-        snapshot = state.capture(fake, pids=[1234, 5678])
+    with pytest.raises(state.SnapshotUnavailable):
+        state.capture(fake)
 
-        assert snapshot.pids == [1234, 5678]
 
-    def test_defaults_to_no_pids(self):
-        fake = FakeRunner(
-            results=[
-                Result(command=[], returncode=0, stdout=SAMPLE_KSCREEN_JSON, stderr="")
-            ]
-        )
+def test_records_wayland_display_from_environment(monkeypatch):
+    # --recover needs to know which compositor socket to talk to when it
+    # runs later, possibly over SSH where WAYLAND_DISPLAY isn't set in the
+    # shell. Recording it at capture time (when we know it's right) avoids
+    # guessing at recovery time.
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    fake = FakeRunner(
+        results=[
+            Result(command=[], returncode=0, stdout=SAMPLE_KSCREEN_JSON, stderr="")
+        ]
+    )
 
-        snapshot = state.capture(fake)
+    snapshot = state.capture(fake)
 
-        assert snapshot.pids == []
+    assert snapshot.wayland_display == "wayland-0"
 
-    def test_raises_on_command_failure(self):
-        fake = FakeRunner(
-            results=[
-                Result(command=[], returncode=1, stdout="", stderr="no session bus")
-            ]
-        )
 
-        with pytest.raises(state.SnapshotUnavailable):
-            state.capture(fake)
+def test_wayland_display_is_none_when_unset(monkeypatch):
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    fake = FakeRunner(
+        results=[
+            Result(command=[], returncode=0, stdout=SAMPLE_KSCREEN_JSON, stderr="")
+        ]
+    )
 
-    def test_raises_on_unparseable_json(self):
-        fake = FakeRunner(
-            results=[
-                Result(command=[], returncode=0, stdout="not json at all", stderr="")
-            ]
-        )
+    snapshot = state.capture(fake)
 
-        with pytest.raises(state.SnapshotUnavailable):
-            state.capture(fake)
+    assert snapshot.wayland_display is None

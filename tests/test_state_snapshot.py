@@ -94,3 +94,25 @@ def test_read_raises_on_partially_written_file():
 
     with pytest.raises(state.SnapshotUnavailable):
         state.read()
+
+
+def test_roundtrip_preserves_wayland_display():
+    # --recover needs this to reach the right compositor socket later,
+    # possibly over SSH where WAYLAND_DISPLAY isn't set in the shell.
+    original = state.Snapshot(outputs=[], pids=[], wayland_display="wayland-0")
+
+    state.write(original)
+    restored = state.read()
+
+    assert restored.wayland_display == "wayland-0"
+
+
+def test_read_handles_old_snapshot_with_no_wayland_display_key():
+    # A snapshot written before this field existed must still load — old
+    # files on disk cannot be rewritten retroactively.
+    paths.snapshot_file().parent.mkdir(parents=True, exist_ok=True)
+    paths.snapshot_file().write_text('{"outputs": [], "pids": []}')
+
+    restored = state.read()
+
+    assert restored.wayland_display is None

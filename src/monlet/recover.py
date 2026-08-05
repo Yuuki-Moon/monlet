@@ -60,7 +60,10 @@ def _kill_stray_processes(runner: Runner, report: list[str]) -> None:
 
 
 def _restore_real_outputs(
-    runner: Runner, outputs: list[state.OutputInfo], report: list[str]
+    runner: Runner,
+    outputs: list[state.OutputInfo],
+    report: list[str],
+    env: dict[str, str] | None,
 ) -> None:
     for output in outputs:
         if output.is_virtual:
@@ -70,7 +73,8 @@ def _restore_real_outputs(
                 "kscreen-doctor",
                 f"output.{output.name}.mode.{output.mode_name}",
                 f"output.{output.name}.position.{output.x},{output.y}",
-            ]
+            ],
+            env=env,
         )
         if result.ok:
             report.append(f"restored {output.name} to {output.mode_name}")
@@ -79,12 +83,17 @@ def _restore_real_outputs(
 
 
 def _disable_virtual_outputs(
-    runner: Runner, outputs: list[state.OutputInfo], report: list[str]
+    runner: Runner,
+    outputs: list[state.OutputInfo],
+    report: list[str],
+    env: dict[str, str] | None,
 ) -> None:
     for output in outputs:
         if not output.is_virtual:
             continue
-        result = runner.run(["kscreen-doctor", f"output.{output.name}.disable"])
+        result = runner.run(
+            ["kscreen-doctor", f"output.{output.name}.disable"], env=env
+        )
         if result.ok:
             report.append(f"disabled leftover virtual output {output.name}")
         else:
@@ -108,10 +117,22 @@ def run_recovery(runner: Runner) -> list[str]:
         report.append(f"no snapshot available: {exc}")
         snapshot = state.Snapshot()
 
+    # kscreen-doctor needs WAYLAND_DISPLAY to reach the compositor. A bare
+    # SSH shell usually doesn't have it set — measured directly, it aborts
+    # with a Qt platform-plugin error without it. Reuse whatever was
+    # recorded at capture time instead of guessing; None (old snapshot, or
+    # capture happened with it unset) falls back to the current shell's own
+    # environment, same as before this fix.
+    env = (
+        {"WAYLAND_DISPLAY": snapshot.wayland_display}
+        if snapshot.wayland_display
+        else None
+    )
+
     _kill_recorded_pids(runner, snapshot.pids, report)
     _kill_stray_processes(runner, report)
-    _restore_real_outputs(runner, snapshot.outputs, report)
-    _disable_virtual_outputs(runner, snapshot.outputs, report)
+    _restore_real_outputs(runner, snapshot.outputs, report, env)
+    _disable_virtual_outputs(runner, snapshot.outputs, report, env)
 
     report.append("recovery finished")
     return report
