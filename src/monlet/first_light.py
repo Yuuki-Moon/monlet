@@ -136,6 +136,7 @@ async def run(
     vnc_port: int,
     CHANGEME_password: str,
     stop_event: asyncio.Event,
+    on_ready=None,
 ) -> None:
     """Run First Light until stop_event is set. Always tears down cleanly.
 
@@ -145,8 +146,16 @@ async def run(
 
     stop_event is injected rather than this function wiring its own SIGINT
     handler, so tests can simulate "Ctrl+C already happened" by pre-setting
-    it. The real signal handler lives in cli.py, the one place actually
-    running as the top-level process.
+    it. The real signal handler lives in cli.py's first-light path; the
+    daemon (M5, daemon.py) sets it when an `off` command arrives over IPC.
+
+    on_ready(url) is an optional callback, invoked once the client URL is
+    known, right before waiting on stop_event. `first-light` itself doesn't
+    need it -- printing is enough there. daemon.py DOES: an IPC `status`
+    reply has to report the URL to a CLI process that never saw this
+    function's stdout, so it needs the value handed to it directly rather
+    than scraped from a print(). None (the default) keeps every existing
+    caller and test unchanged.
     """
     if not backend.is_available():
         raise FirstLightError(
@@ -174,6 +183,9 @@ async def run(
         print(f"Open this on your tablet: {url}")
         print(firewall_hint(web_port=server.port))
         print("Press Ctrl+C to stop.")
+
+        if on_ready is not None:
+            on_ready(url)
 
         await stop_event.wait()
     finally:

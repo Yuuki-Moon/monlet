@@ -1,0 +1,149 @@
+"""daemon — monletd's actual event loop: what runs once `on` has detached.
+
+WHAT M5 DOES AND DOES NOT DO (say this out loud, docs/ROADMAP.md M5):
+`on` still creates the virtual monitor EAGERLY, immediately on start, the
+same way `first-light` (M4.5) does today -- create-on-connect (waiting for a
+client, sizing to its aspect ratio) is M6's job, once a real client exists
+to wait for. This module's serve() is barely more than first_light.run()
+wrapped in a socket server instead of a SIGINT handler: real client
+awareness, device tokens, and the connect/reconnect timeouts all still need
+to be built. Treat this as a scaffold that gets substantially rewritten in
+M6, not a finished daemon.
+
+THE SHAPE:
+serve() runs first_light.run() as a background asyncio task (reusing that
+exact function -- same create-then-teardown ordering, same D7 warning, same
+snapshot-before-mutate guarantee, nothing duplicated) and, in parallel,
+accepts one IPC connection at a time on the already-bound socket. Each
+connection is one command, one reply, then closed -- see ipc.py.
+
+`status` reads whatever first_light.run() has recorded so far (not ready
+yet / ready with a URL / failed with an error) without touching the display.
+`off` sets the same stop_event first_light.run() is already waiting on, then
+waits for it to actually finish tearing down before replying -- so a CLI
+`monlet off` that gets a reply back is a promise the screen is really gone,
+not just that a message was sent.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import socket as socket_module
+
+from . import first_light, ipc, paths
+
+
+class _State:
+    """What `status` reports. Written only by the first_light.run() task and
+    the connection handler below -- never touched by anything display-facing
+    directly, so status can never itself mutate anything.
+    """
+
+    def __init__(self) -> None:
+        self.ready = False
+        self.url: str | None = None
+        self.error: str | None = None
+
+
+async def serve(
+    *,
+    sock: socket_module.socket,
+    backend,
+    runner,
+    bridge_module,
+    width: int,
+    height: int,
+    web_port: int,
+    bridge_port: int,
+    vnc_port: int,
+    CHANGEME_password: str,
+) -> None:
+    """Run until an `off` command arrives, then tear down and return.
+
+    `sock` is already bound by ipc.bind_or_detect_stale() -- serve() itself
+    never binds, so the single-instance guard stays in exactly one place.
+    """
+    state = _State()
+    stop_event = asyncio.Event()
+
+    def on_ready(url: str) -> None:
+        state.ready = True
+        state.url = url
+
+    async def run_first_light() -> None:
+        try:
+            await first_light.run(
+                backend=backend,
+                runner=runner,
+                bridge_module=bridge_module,
+                width=width,
+                height=height,
+                web_port=web_port,
+                bridge_port=bridge_port,
+                vnc_port=vnc_port,
+                CHANGEME_password=CHANGEME_password,
+                stop_event=stop_event,
+                on_ready=on_ready,
+            )
+        except first_light.FirstLightError as exc:
+            state.error = str(exc)
+            # Deliberately does NOT set stop_event: nothing was created (the
+            # check runs before any snapshot or spawn, docs/BRIEF.md §5.3),
+            # so there is nothing to tear down, but a client still needs a
+            # chance to connect and read the error via `status`. The daemon
+            # waits for an explicit `off` like any other case.
+
+    first_light_task = asyncio.ensure_future(run_first_light())
+
+    async def handle_connection(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            command = await ipc.read_command(reader)
+        except ipc.IPCError as exc:
+            await ipc.write_reply(writer, {"ok": False, "error": str(exc)})
+        else:
+            reply = await _dispatch(command, state, stop_event)
+            await ipc.write_reply(writer, reply)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_unix_server(handle_connection, sock=sock)
+    try:
+        await stop_event.wait()
+    finally:
+        server.close()
+        await server.wait_closed()
+        await first_light_task
+        _remove_socket_file()
+
+
+async def _dispatch(command: dict, state: _State, stop_event: asyncio.Event) -> dict:
+    cmd = command.get("cmd")
+
+    if cmd == "status":
+        return {
+            "ok": True,
+            "data": {"ready": state.ready, "url": state.url, "error": state.error},
+        }
+
+    if cmd == "off":
+        stop_event.set()
+        return {"ok": True, "data": {"stopping": True}}
+
+    if cmd == "forget":
+        # M6's job -- device tokens don't exist yet (docs/ROADMAP.md M6).
+        # An honest "not implemented" beats a fake ok=true for a command
+        # that did nothing (working agreement: never a premature checkmark).
+        return {"ok": False, "error": "forget is not implemented until M6"}
+
+    return {"ok": False, "error": f"unknown command: {cmd!r}"}
+
+
+def _remove_socket_file() -> None:
+    """Clean shutdown removes the socket file, so the NEXT `on` binds fresh
+    instead of walking the stale-file recovery path in ipc.py for no reason.
+    Missing is fine -- nothing to clean up.
+    """
+    paths.socket_file().unlink(missing_ok=True)
