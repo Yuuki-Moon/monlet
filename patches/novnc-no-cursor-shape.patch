@@ -1,0 +1,48 @@
+# novnc-no-cursor-shape.patch
+#
+# Applied to: src/monlet/capture/novnc/core/rfb.js (vendored noVNC 1.6.0)
+#
+# WHY: docs/DECISIONS.md D3. Upstream noVNC requests cursor-*shape*
+# pseudo-encoding and renders it as a CSS cursor, which only ever draws
+# where a real hovering pointer device exists. A touch-only tablet has no
+# such pointer, so the cursor never appears -- not because the data isn't
+# there, but because CSS cursors fundamentally don't work on touch.
+#
+# Deleting the two lines below stops noVNC asking for cursor shape at all.
+# libvncserver (the library krfb-virtualmonitor links) has a soft-cursor
+# fallback: when a client does not request shape, it composites the cursor
+# directly into the video frames instead. Verified server-side with
+# gvnccapture (RESEARCH.md, "Cursor -- root cause and verified fix"); NOT
+# yet verified with this patched noVNC itself -- that is M4.5's job.
+#
+# STATUS: already applied to the vendored copy in this repo. This file is
+# the record of what was done and why, and lets the same change be
+# reapplied if noVNC is ever re-vendored from a newer version. See
+# src/monlet/capture/novnc/VENDORED.md.
+#
+# MPL-2.0 NOTE (D13, binding): this patch modifies an MPL-2.0 file inside a
+# GPL-3.0-or-later project. The file's MPL header must stay. This patch
+# itself documents a change to MPL-licensed code and is offered under the
+# same terms as the file it modifies.
+
+--- a/src/monlet/capture/novnc/core/rfb.js
++++ b/src/monlet/capture/novnc/core/rfb.js
+@@ -2265,10 +2265,14 @@
+         encs.push(encodings.pseudoEncodingExtendedClipboard);
+         encs.push(encodings.pseudoEncodingExtendedMouseButtons);
+ 
+-        if (this._fbDepth == 24) {
+-            encs.push(encodings.pseudoEncodingVMwareCursor);
+-            encs.push(encodings.pseudoEncodingCursor);
+-        }
++        // monlet patch (docs/DECISIONS.md D3): deliberately NOT requesting
++        // cursor-shape pseudo-encoding here. Upstream noVNC renders cursor
++        // shape as a CSS cursor, which only ever draws where a real
++        // hovering pointer device exists -- a touch-only tablet has none,
++        // so nothing appears. Not requesting shape makes the VNC server
++        // (libvncserver, inside krfb-virtualmonitor) fall back to
++        // compositing the cursor directly into the video frames instead.
++        // See patches/novnc-no-cursor-shape.patch at the repo root.
+ 
+         RFB.messages.clientEncodings(this._sock, encs);
+     }

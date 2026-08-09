@@ -67,40 +67,6 @@ support this way — no pressure at all, just a nice thing to do.
 The Wayland requirement is not a preference. It was measured — see
 [`RESEARCH.md`](RESEARCH.md).
 
-## Why not just use Deskreen or KDE Connect?
-
-Short answer: Deskreen needs a physical HDMI dummy plug to *extend* rather than
-mirror, and KDE Connect needs its app paired on the tablet instead of just a
-browser. The longer, sourced answer is in [`docs/PRIOR-ART.md`](docs/PRIOR-ART.md).
-
-## Documentation
-
-| File | What's in it |
-|---|---|
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | The source of truth: what's done, what's next |
-| [`docs/BRIEF.md`](docs/BRIEF.md) | The full specification |
-| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Every significant decision and why |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Module boundaries and data flow |
-| [`RESEARCH.md`](RESEARCH.md) | Hands-on measurements from real hardware |
-
-## Continuing development on another machine
-
-Everything the project needs is in this repo — nothing else to sync by hand.
-The one thing that can never live in a file, on principle, is your GitHub
-login.
-
-```
-git clone https://github.com/Yuuki-Moon/monlet.git
-cd monlet
-gh auth login   # one-time per machine; never stored in the repo
-make doctor     # checks the machine is ready, builds the venv if missing
-make check      # format, lint, test — should be green
-```
-
-`make doctor` is read-only aside from building `.venv/` (identical to `make
-venv`). It never runs `sudo` and never installs a system package on its own —
-if something's missing it prints the exact command to run yourself.
-
 ## License
 
 **GPL-3.0-or-later.** See [`LICENSE`](LICENSE).

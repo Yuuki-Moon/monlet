@@ -11,14 +11,13 @@
  * WHAT IT DOES:
  *   1. Blocks writing/editing content containing machine-identifying data or
  *      credential-shaped strings.
- *   2. Blocks `git commit` / `git push` when the staged diff contains them.
+ *   2. Blocks `git commit` / `git push` when the staged diff contains them,
+ *      one file at a time, so an EXEMPT path can be skipped correctly (a
+ *      single match anywhere in the whole diff used to block the entire
+ *      commit even if it came from an exempt file).
  *
- * NOTE ON ITS OWN PRIVACY:
- * This file must not itself contain the LAN IP or username it protects — that
- * would defeat the purpose. Machine-specific values are read from environment
- * variables and fall back to detecting them at runtime. Generic patterns
- * (private IP ranges, /home/<anything>, key headers) are hardcoded because
- * they reveal nothing.
+ * The rule patterns themselves live in privacy-rules.ts — split out purely
+ * to keep this file under the project's 200-line cap.
  *
  * HONEST LIMITS:
  *   - Inspects text only. Base64 blobs, archives and images pass through.
@@ -30,108 +29,29 @@
  */
 
 import { execSync } from "node:child_process"
-import { homedir, hostname, userInfo } from "node:os"
+import { RULES, type Rule } from "./privacy-rules"
 
-type Rule = { pattern: RegExp; label: string; hint: string }
-
-/** Build the rule list. Machine-specific values come from the environment. */
-function buildRules(): Rule[] {
-  const rules: Rule[] = [
-    // ---- Credential shapes. These are never acceptable in a commit. ----
-    {
-      pattern: /-----BEGIN[ A-Z]*PRIVATE KEY-----/,
-      label: "a private key block",
-      hint: "Never commit private keys. Rotate it if it was ever real.",
-    },
-    {
-      pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
-      label: "a GitHub token",
-      hint: "Revoke it immediately at github.com/settings/tokens.",
-    },
-    {
-      pattern: /\bAKIA[0-9A-Z]{16}\b/,
-      label: "an AWS access key ID",
-      hint: "Revoke it in the AWS console.",
-    },
-    {
-      pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
-      label: "a Slack token",
-      hint: "Revoke it.",
-    },
-    {
-      pattern:
-        /\b(password|passwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*["']?(?!CHANGEME|<|\$|\{|example|placeholder|your[_-])[^\s"',;]{6,}/i,
-      label: "a hardcoded password or secret",
-      hint: "Use a placeholder like CHANGEME, or read it from config at runtime.",
-    },
-
-    // ---- Machine-identifying data. Generic patterns, no personal values. ----
-    {
-      // Private IPv4 ranges. Public IPs are not matched — those are usually
-      // documentation examples and blocking them causes false positives.
-      pattern:
-        /\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/,
-      label: "a private LAN IP address",
-      hint: "Replace with 192.168.X.X — the convention already used in RESEARCH.md.",
-    },
-    {
-      // Any real home path, not just this machine's.
-      pattern: /\/home\/(?!<|\$|user\b|youruser\b|username\b)[a-z_][a-z0-9_-]*/i,
-      label: "a /home/<user> path (leaks a username)",
-      hint: "Replace with ~ or $HOME.",
-    },
-    {
-      pattern: /\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b/,
-      label: "a MAC address",
-      hint: "Remove it — it uniquely identifies hardware.",
-    },
-  ]
-
-  // This machine's hostname and username, read at runtime so they are not
-  // written down here. MONLET_PRIVACY_EXTRA can add comma-separated terms.
-  const dynamic: string[] = []
-
-  try {
-    const h = hostname()
-    if (h && h.length > 3 && !/^(localhost|archlinux)$/i.test(h)) dynamic.push(h)
-  } catch {
-    /* hostname unavailable — skip */
-  }
-
-  try {
-    const u = userInfo().username
-    // Only guard usernames long enough not to cause constant false positives.
-    if (u && u.length > 3 && !/^(root|user|admin)$/i.test(u)) dynamic.push(u)
-  } catch {
-    /* userInfo unavailable — skip */
-  }
-
-  for (const term of (process.env.MONLET_PRIVACY_EXTRA ?? "").split(",")) {
-    const t = term.trim()
-    if (t.length > 2) dynamic.push(t)
-  }
-
-  for (const term of dynamic) {
-    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    rules.push({
-      pattern: new RegExp(`\\b${escaped}\\b`, "i"),
-      label: "this machine's hostname or username",
-      hint: "Replace with a generic placeholder such as <distro>-desktop.",
-    })
-  }
-
-  return rules
-}
-
-const RULES = buildRules()
-
-/** Paths where a match is expected and harmless. */
+/**
+ * Paths where a match is expected and harmless.
+ *
+ * Vendored third-party source is exempt: our string patterns can't tell a
+ * local variable from a real credential, and this is code we didn't write
+ * and shouldn't rewrite to satisfy a scanner — same reasoning as
+ * file-size-guard.ts's novnc/ exemption. Concretely: noVNC's own
+ * Diffie-Hellman code has a local variable literally named `secret`
+ * (core/crypto/dh.js) — that's cryptography terminology, not a leak.
+ */
 const EXEMPT = [
-  /(^|\/)\.opencode\/plugins\/privacy-guard\.ts$/, // this file describes the patterns
+  /(^|\/)\.opencode\/plugins\/privacy-(guard|rules)\.ts$/, // describes the patterns
   /(^|\/)\.git\//,
   /(^|\/)\.venv\//,
   /(^|\/)node_modules\//,
+  /(^|\/)src\/monlet\/capture\/novnc\//,
 ]
+
+function isExempt(filePath: string): boolean {
+  return EXEMPT.some((re) => re.test(filePath))
+}
 
 function firstMatch(text: string): Rule | undefined {
   return RULES.find((r) => r.pattern.test(text))
@@ -154,6 +74,32 @@ function refuse(where: string, rule: Rule, sample: string): never {
   )
 }
 
+/**
+ * Split a `git diff --unified=0` into per-file chunks, keyed by the "b/"
+ * (post-change) path. Needed so EXEMPT can apply per-file instead of to the
+ * whole staged diff at once — otherwise one exempt vendored file's match
+ * would either wrongly block everything, or an exemption would wrongly let
+ * a real leak through in a different, non-exempt file in the same commit.
+ */
+function splitDiffByFile(diff: string): Map<string, string> {
+  const files = new Map<string, string>()
+  let currentPath = ""
+  let currentLines: string[] = []
+
+  for (const line of diff.split("\n")) {
+    const header = line.match(/^diff --git a\/.+ b\/(.+)$/)
+    if (header) {
+      if (currentPath) files.set(currentPath, currentLines.join("\n"))
+      currentPath = header[1]
+      currentLines = []
+      continue
+    }
+    if (currentPath) currentLines.push(line)
+  }
+  if (currentPath) files.set(currentPath, currentLines.join("\n"))
+  return files
+}
+
 export const PrivacyGuard = async () => {
   return {
     "tool.execute.before": async (input: any, output: any) => {
@@ -162,7 +108,7 @@ export const PrivacyGuard = async () => {
       // --- 1. Content being written to a file ---
       if (input.tool === "write" || input.tool === "edit" || input.tool === "patch") {
         const filePath: string = args.filePath ?? ""
-        if (EXEMPT.some((re) => re.test(filePath))) return
+        if (isExempt(filePath)) return
 
         const text = [args.content, args.newString, args.patch]
           .filter((v) => typeof v === "string")
@@ -193,18 +139,22 @@ export const PrivacyGuard = async () => {
         return // Not a git repo, or nothing staged. Let git report it.
       }
 
-      // Only look at added lines. Removed lines are what a scrub looks like,
-      // and blocking those would prevent committing the fix.
-      const added = staged
-        .split("\n")
-        .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
-        .join("\n")
-      if (!added.trim()) return
+      for (const [filePath, fileDiff] of splitDiffByFile(staged)) {
+        if (isExempt(filePath)) continue
 
-      const rule = firstMatch(added)
-      if (rule) {
-        const m = added.match(rule.pattern)
-        refuse("the staged diff", rule, m?.[0] ?? "")
+        // Only look at added lines. Removed lines are what a scrub looks
+        // like, and blocking those would prevent committing the fix.
+        const added = fileDiff
+          .split("\n")
+          .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
+          .join("\n")
+        if (!added.trim()) continue
+
+        const rule = firstMatch(added)
+        if (rule) {
+          const m = added.match(rule.pattern)
+          refuse(`the staged diff (${filePath})`, rule, m?.[0] ?? "")
+        }
       }
     },
   }
