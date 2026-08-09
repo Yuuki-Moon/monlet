@@ -443,3 +443,104 @@ Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected �
   running afterwards. `start_new_session=True` caused no problems in a normal
   foreground run; its actual purpose (surviving a closed terminal) is still
   untested and gets its real exercise in M5, when `on` detaches for real.
+
+## D22 — First Light: aiohttp over `websockify --web`, D7 accepted as a known gap for M4.5
+
+- **Date:** 2026-08-09 · **Status:** Settled (M4.5)
+- **Decision:** The web server serving the vendored noVNC page is a small
+  `aiohttp` app (`capture/web.py`), started as a separate process from the
+  `websockify` bridge (`capture/bridge.py`) — not `websockify --web=DIR`,
+  which can serve static files and bridge WebSockets from one process.
+- **Why aiohttp, two processes, not one:** `websockify --web` would have
+  meant zero new code for M4.5 — a real option, verified to work: measured
+  by hand that it's in `websockify 0.13.0-3`'s `--help`, and the client
+  page defaults to connecting back to whatever host/port served it, so no
+  JS edits would be needed either way. Chose aiohttp instead because it is
+  already a declared dependency, explicitly earmarked for M6's real web
+  server (PIN pairing, device tokens, client-size reporting) — building the
+  M6 shape now means nothing gets thrown away later, at the cost of one
+  extra process and a small amount of code this milestone didn't strictly
+  need. Recorded as a real tradeoff, not a default: `websockify --web`
+  remains a legitimate simpler option if M6 turns out not to need a real
+  app framework after all.
+- **D7 (raw VNC port has no bind-address option, listens on `0.0.0.0`) is
+  NOT fixed by First Light.** `krfb-virtualmonitor --help-all` still shows
+  only `--port`, confirmed again this session — no `--bind`/`--listen`
+  option exists. Considered three options: (1) warn loudly and proceed,
+  (2) read-only-check the firewall and refuse to start if the port looks
+  open, (3) add a firewall rule automatically. Chose (1). Automatic
+  firewall changes need sudo/polkit, which is explicitly M8 scope — doing
+  it from a milestone whose whole point is a throwaway end-to-end test
+  would be mutating system state well outside this module's job. Firewall
+  *detection* across ufw/firewalld/nftables is its own rabbit hole, and a
+  false "you're exposed" that blocks startup on a machine that's actually
+  fine would be worse than a warning. `first_light.d7_warning()` prints
+  the real port number and names the VNC password (D8) as the only thing
+  protecting it. The real fix — binding the port to localhost only, or an
+  equivalent — stays scoped to M6, as RESEARCH.md already flagged when D7
+  was first written.
+- **No `capture/base.py` or `capture/registry.py` built.**
+  `docs/ARCHITECTURE.md` (written before M4.5) sketched a `base.py` +
+  `registry.py` + `vnc_novnc.py` shape mirroring `display/`'s. Not built:
+  there is exactly one capture implementation (Path A) and no second one
+  planned soon enough to justify an abstraction for it — BRIEF §5.11 rule
+  3 says a stub with speculative logic is worse than no stub. The
+  `capture/` directory boundary that actually matters is already enforced
+  by `tests/test_leak_capture.py`, independent of whether an ABC exists
+  inside it. `docs/ARCHITECTURE.md` corrected to match (D14).
+- **Live-verified 2026-08-09**, end-to-end against the real desktop (not
+  just the test suite — `python -m monlet first-light`, then real
+  `kscreen-doctor -o`, `curl`, and `ss -tln` checks, then a real SIGINT).
+  See the M4.5 commit 7 message for the full transcript. Also, by
+  accident: a backgrounded shell job got killed mid-session by a tool
+  timeout, orphaning a real `krfb-virtualmonitor` and `websockify` (saved
+  by `start_new_session=True`, D21, from also dying). `monlet --recover`
+  cleaned it up for real — killed both strays, restored the real output,
+  disabled the leftover virtual one, display ended up byte-identical to
+  the pre-test baseline. Confirms `--recover` handles exactly the failure
+  mode First Light can produce, not just the ones it was written against
+  in M3.
+
+## D23 — The leak test could not see inside f-strings; fixed
+
+- **Date:** 2026-08-09 · **Status:** Settled (M4.5)
+- **What was wrong:** `tests/conftest.py`'s `code_without_comments()` (the
+  detector behind both `test_leak.py` and `test_leak_capture.py`, D20)
+  only ever collected `tokenize.STRING` and `tokenize.NAME` tokens. On
+  Python 3.12+ — this project runs 3.14 — PEP 701 tokenizes an f-string's
+  literal text as `FSTRING_MIDDLE`, a token type that did not exist before
+  3.12 and that the detector never looked at. A seam-specific string
+  (`"krfb-virtualmonitor"`, `"websockify"`, etc.) hidden inside an
+  f-string anywhere outside its home directory was therefore invisible to
+  both leak tests. This was never exploited by real code before now, but
+  it was never actually checked either — the test suite going green never
+  proved it.
+- **How it was found:** writing `first_light.d7_warning()`, which needed
+  to name the VNC bridge in a message built with an f-string. Before
+  fixing the message's wording, checked whether the leak test would even
+  catch it if left in — and confirmed by hand that it would not: a
+  throwaway file containing an f-string leak, run through the unfixed
+  detector, passed when it should have failed.
+- **Fix:** `code_without_comments()` now also collects `FSTRING_MIDDLE`
+  tokens, guarded with `getattr(tokenize, "FSTRING_MIDDLE", None)` since
+  the project's own `requires-python` floor (3.11) predates the token's
+  existence — on an older interpreter, f-strings still tokenize as plain
+  `STRING` and the extra check is simply never needed.
+  `first_light.d7_warning()` was also reworded to not name the real
+  process at all ("the virtual monitor's VNC server"), since that name
+  belongs only inside `display/kde_*.py`.
+- **Re-verified after the fix**, not just before: the same throwaway leak
+  file now correctly fails the detector. Deleted; never committed.
+- **File split, incidental to the fix:** `tests/conftest.py` was sitting
+  exactly at the 200-line cap already, so the leak-test machinery
+  (`code_without_comments`, `find_leaks`, `python_files_outside`, `SRC`)
+  moved to `tests/leak_detector.py` rather than growing `conftest.py`
+  past it. No behavior change beyond the fix itself; `test_leak.py` and
+  `test_leak_capture.py` now import directly from the new file instead of
+  through `conftest.py`.
+- **Per D14 (wrong facts on disk get corrected in place, out loud):** this
+  is exactly that situation — the leak test's own doc comments claimed a
+  guarantee ("no KDE-specific string may appear outside display/") that
+  the implementation did not fully deliver for one whole class of Python
+  syntax. Recorded here rather than silently patched, because the same
+  gap could plausibly recur wherever the detector is next extended.

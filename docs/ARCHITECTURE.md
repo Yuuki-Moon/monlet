@@ -3,9 +3,14 @@
 > Module boundaries and data flow. Updated **when the shape changes**, not when
 > code changes.
 >
-> **Status: M2.** Most of what follows is planned, not built. Anything not yet
-> implemented is marked *(not built)*. Do not read this as a description of
-> working code.
+> **Status: M4.5.** `display/` (M4) and a working, live-verified `capture/`
+> (M4.5, Path A only — see below) both exist, wired together by the
+> standalone `monlet first-light` command. The daemon (`monletd`), the
+> Unix-socket IPC it implies, the tray, the auth seam, and QR pairing are
+> still planned, not built. Anything not yet implemented is marked *(not
+> built)*. Do not read this as a description of the whole system working
+> end-to-end through a daemon — `first-light` bypasses `monletd` entirely,
+> on purpose, since the daemon doesn't exist yet.
 
 ---
 
@@ -87,8 +92,8 @@ not an event bus. See BRIEF §5.11.
 
 | Seam | Why it earns its place | Status |
 |---|---|---|
-| `display/` | KDE now, VM planned, other DEs possible | *(not built — M4)* |
-| `capture/` | Path A vs Path B was a live decision | *(not built — M6)* |
+| `display/` | KDE now, VM planned, other DEs possible | **built — M4** |
+| `capture/` | Path A vs Path B was a live decision | **built (Path A only) — M4.5** |
 | Auth (PIN check) | Explicitly meant to be swappable later | *(not built — M6)* |
 | Config | One place values are read | *(stub — M2)* |
 
@@ -131,15 +136,34 @@ Detection reads `XDG_CURRENT_DESKTOP` and `XDG_SESSION_TYPE`. An unsupported
 combination gives a clear message naming what was detected and what is
 supported — never a stack trace.
 
-### `capture/` *(M6, not built)*
+### `capture/` *(M4.5, built — Path A only)*
 
 ```
 src/monlet/capture/
-├── base.py
-├── registry.py
-├── vnc_novnc.py            # Path A — the one we ship
-└── pipewire_gstreamer.py   # Path B — stub
+├── novnc/       # vendored noVNC client, cursor-request patch applied (D3)
+├── assets.py    # locates novnc/, builds the URL a tablet opens
+├── web.py       # aiohttp: serves the vendored page
+├── bridge.py    # spawns/stops websockify (VNC -> WebSocket)
 ```
+
+**No `base.py` or `registry.py` here, unlike `display/`.** Originally
+planned that way (see the file layout this replaces, in git history) but
+not built: there is exactly one capture implementation, and BRIEF §5.11
+rule 3 says a stub holding speculative logic is worse than no stub. The
+directory boundary that actually matters — no `websockify`/`novnc`/
+`gstreamer` string outside `capture/` — is already enforced by
+`tests/test_leak_capture.py`, independent of whether an ABC exists inside
+it. If a second capture path (Path B, PipeWire/GStreamer) ever becomes
+real work rather than a hypothetical, extract the seam then, the same way
+`display/`'s six-method interface was written against a real second case
+(the stubs), not a hoped-for one. See `docs/DECISIONS.md` D22.
+
+`src/monlet/first_light.py` and `first_light_cli.py` sit one level up from
+both seams — deliberately, since they orchestrate `display/` and
+`capture/` together, so neither seam is the right home for them. They
+wire everything into the standalone `monlet first-light` command
+described in `docs/ROADMAP.md`'s M4.5 section. `cli.py` dispatches to it
+directly; nothing here goes through `monletd` yet.
 
 ---
 
@@ -152,20 +176,29 @@ src/monlet/capture/
 > Same rule for capture: no `websockify`, `novnc`, or `gstreamer` outside
 > `capture/`.
 
-`tests/test_leak.py` greps the source tree and fails if those strings appear
-elsewhere. **Added in M4.** That single test is what stops the abstraction
-rotting as the codebase grows.
+`tests/test_leak.py` (KDE strings) and `tests/test_leak_capture.py`
+(capture strings, **added in M4.5**) grep the source tree and fail if those
+strings appear where they shouldn't. Together they're what stops the
+abstraction rotting as the codebase grows. Both share one detector,
+`tests/leak_detector.py`.
 
 **Two deliberate narrowings**, because the rule as first written was never
 compatible with M3, which shipped before the seam existed:
 
 - **Comments and docstrings are exempt; only code counts.** The rule is about
   coupling. A comment explaining a measured quirk is worth keeping.
-- **`state.py` and `recover.py` are allowlisted.** They are the `--recover`
-  path, which must work on a bare SSH shell where `XDG_CURRENT_DESKTOP` is
-  unset — the same trap as `WAYLAND_DISPLAY` in D18. Going through
+- **`state.py` and `recover.py` are allowlisted for KDE strings;
+  `recover.py` alone for capture strings.** They are the `--recover` path,
+  which must work on a bare SSH shell where `XDG_CURRENT_DESKTOP` is unset
+  — the same trap as `WAYLAND_DISPLAY` in D18. Going through
   `display/registry.py` there would reintroduce that bug exactly when the
   display is already broken. See D19 and D20.
+
+**The detector had a real, silent gap until M4.5 (D23):** it only checked
+`tokenize.STRING`/`NAME` tokens, so a leaked string hidden inside an
+f-string (tokenized as `FSTRING_MIDDLE` on Python 3.12+) was invisible to
+both leak tests. Fixed; see D23 for the full account, including how it was
+found and re-verified.
 
 ---
 
