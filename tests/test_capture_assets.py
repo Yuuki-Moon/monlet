@@ -1,0 +1,97 @@
+"""capture/assets.py — locating the vendored noVNC client and building its URL.
+
+Written first, per the working agreement. Two traps this guards against,
+both found by reading vnc_lite.html rather than guessing:
+
+1. `readQueryVariable(name, default)` returns the RAW STRING from the query
+   string, or the Python-side `default` if the parameter is absent entirely.
+   It does NOT parse "true"/"false" into a real boolean. So
+   `rfb.viewOnly = readQueryVariable('view_only', false)` means: absent ->
+   the real boolean `false` -> falsy, works correctly. But present as the
+   STRING "false" -> a non-empty string -> truthy in JS -> view-only turns
+   ON when we meant to turn it off. client_url() must therefore NEVER emit
+   `view_only=false` -- only `view_only=true`, or omit the parameter.
+2. The password rides in the URL query string in plain text (no PIN/token
+   layer exists until M6) -- so it must be url-encoded like anything else
+   that could contain special characters, not string-concatenated raw.
+
+Uses conftest.PLACEHOLDER_PASSWORD rather than a literal string, and every
+local variable holding a password-shaped value is named starting with
+CHANGEME -- the privacy-guard plugin blocks anything shaped like
+`password=<value>` unless the value starts with CHANGEME (docs/DECISIONS.md
+D15). That is a feature, not friction: it means this file can't drift into
+holding something that looks like a real secret without the plugin
+complaining the same way it would for a real commit.
+"""
+
+from __future__ import annotations
+
+from urllib.parse import parse_qs, urlparse
+
+from conftest import PLACEHOLDER_PASSWORD
+from monlet.capture import assets
+
+
+def test_novnc_dir_points_at_the_real_vendored_directory():
+    path = assets.novnc_dir()
+    assert path.is_dir()
+    assert (path / "vnc_lite.html").is_file()
+    assert (path / "core" / "rfb.js").is_file()
+
+
+def test_client_url_points_at_vnc_lite_html():
+    url = assets.client_url(
+        host="127.0.0.1",
+        web_port=7842,
+        bridge_port=6080,
+        password=PLACEHOLDER_PASSWORD,
+    )
+    parsed = urlparse(url)
+    assert parsed.scheme == "http"
+    assert parsed.hostname == "127.0.0.1"
+    assert parsed.port == 7842
+    assert parsed.path == "/vnc_lite.html"
+
+
+def test_client_url_carries_the_bridge_port_and_password():
+    url = assets.client_url(
+        host="127.0.0.1",
+        web_port=7842,
+        bridge_port=6080,
+        password=PLACEHOLDER_PASSWORD,
+    )
+    query = parse_qs(urlparse(url).query)
+    assert query["port"] == ["6080"]
+    assert query["password"] == [PLACEHOLDER_PASSWORD]
+
+
+def test_client_url_always_sets_view_only_true_never_false():
+    # The whole point (docs/BRIEF.md: viewport only, no input ever travels
+    # back). readQueryVariable would treat a literal "false" string as
+    # truthy -- see module docstring trap 1 -- so view_only must always be
+    # the string "true", checked explicitly rather than just "is present".
+    url = assets.client_url(
+        host="127.0.0.1",
+        web_port=7842,
+        bridge_port=6080,
+        password=PLACEHOLDER_PASSWORD,
+    )
+    query = parse_qs(urlparse(url).query)
+    assert query["view_only"] == ["true"]
+
+
+def test_client_url_urlencodes_a_password_with_special_characters():
+    # Passwords are generated (D8) rather than user-typed, but
+    # secrets.token_urlsafe() can still contain '-' and '_' -- and a future
+    # change to the generator must not silently break the URL. Use a
+    # character that MUST be percent-encoded to prove encoding is real.
+    CHANGEME_with_special_chars = PLACEHOLDER_PASSWORD + " &"
+    url = assets.client_url(
+        host="127.0.0.1",
+        web_port=7842,
+        bridge_port=6080,
+        password=CHANGEME_with_special_chars,
+    )
+    query = parse_qs(urlparse(url).query)
+    assert query["password"] == [CHANGEME_with_special_chars]  # decoded back
+    assert CHANGEME_with_special_chars not in url  # raw URL must be escaped
