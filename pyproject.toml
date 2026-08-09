@@ -28,6 +28,12 @@ tray = ["PySide6>=6.6,<6.12"]
 dev = [
   "pytest>=8.0",
   "ruff>=0.5",
+  # Not imported by monlet itself -- only by tests/test_capture_package.py,
+  # which calls setuptools.find_packages() directly to prove the vendored
+  # noVNC package-data entry actually points at a real package. `pip` itself
+  # gets setuptools from build isolation rather than the venv, so without
+  # this line the same test couldn't import it to check.
+  "setuptools>=68",
 ]
 
 [project.scripts]
@@ -45,6 +51,13 @@ where = ["src"]
 # client page with no error pointing at why. See M4.5's plan: this was
 # flagged as an easy-to-miss trap before it happened, not found by accident
 # after.
+#
+# This only actually attaches to a real package because capture/__init__.py
+# exists. Without it, [tool.setuptools.packages.find] above (plain
+# find_packages(), not find_namespace_packages()) does not discover
+# "monlet.capture" at all, and this entry silently points at nothing --
+# tests/test_capture_package.py checks this directly so it can't regress
+# unnoticed again.
 [tool.setuptools.package-data]
 "monlet.capture" = ["novnc/**/*"]
 
