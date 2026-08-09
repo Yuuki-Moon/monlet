@@ -39,6 +39,18 @@ If it hasn't been run and checked by a human, it's `[~]`.
 > first step: rule out operator error (mouse needs to be physically over
 > the virtual monitor's screen space, not the real one, for the cursor to
 > appear at all) before assuming the fix itself is broken.
+> **Reminder — the cursor is not the only open manual test.** Two other
+> M4.5 checklist items are still `[ ]`/`[~]` and are the user's to run,
+> independent of the cursor bug: (1) confirm a tablet on the LAN can
+> actually open the printed URL and see the desktop at all — so far only
+> `curl`/`ss` from the same machine have confirmed this, never a real
+> second device; (2) the **background-workspace test** — put a video on
+> the virtual screen, switch the primary display to another
+> workspace/activity, confirm the tablet keeps updating (this is the
+> known 1-fps trap other tools fall into, and it's been attempted once
+> before, in M1, and not successfully tested then either). Do not let the
+> cursor investigation eat the whole session — these two are cheap to
+> check and would have been found regardless of the cursor bug.
 > **Previous session summary (2026-08-09, building the chain):** built the
 > whole M4.5 chain in 7 commits:
 > the capture leak test (written before any capture code, per the working
