@@ -73,6 +73,7 @@ async def _async_main() -> None:
         vnc_port=VNC_PORT,
         CHANGEME_password=CHANGEME_password,
         stop_event=stop_event,
+        remember_device=config.load().remember_device,
     )
 
 

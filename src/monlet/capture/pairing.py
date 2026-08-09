@@ -1,0 +1,86 @@
+"""pairing — the PIN/cookie gate in front of vnc_lite.html (docs/BRIEF.md Sec5.6).
+
+The one place capture/web.py touches auth.py, per auth.py's own docstring
+("capture/web.py's job, once it exists"). Three ways a request to
+/vnc_lite.html can go, checked in this order:
+
+1. A valid `monlet_device_token` cookie -- the remembered-device path.
+   Admitted immediately, no PIN, no QR (BRIEF: "the client is admitted
+   immediately"). This is the whole point of the token: BRIEF explicitly
+   forbids adding expiry or a fingerprint check on top of it.
+2. A `pin` query parameter matching this run's PIN -- the pairing path. A
+   scanned QR code lands here directly (assets.client_url() embeds the PIN
+   in the URL); a manually-typed URL does not. Admits the request and, if
+   remember_device is on, mints and stores a new device token, replacing
+   any previous one (BRIEF: "exactly one remembered device at a time").
+3. Neither -- serve a small PIN-entry form instead of the real page.
+
+NO HTTPS ANYWHERE IN THIS PROJECT (LAN-only, by design) -- the cookie
+therefore has no `Secure` flag (it would silently never be sent without
+HTTPS) and travels in plain text, the same trust model the VNC password
+already has (docs/DECISIONS.md D8). `HttpOnly` still keeps it out of reach
+of any JS running on the page; `SameSite=Lax` is a reasonable default with
+no real cross-site risk on a single-origin LAN app.
+"""
+
+from __future__ import annotations
+
+from aiohttp import web
+
+from .. import auth
+
+COOKIE_NAME = "monlet_device_token"
+# ~1 year. BRIEF explicitly rejects adding expiry as a "safety" feature on
+# top of the token (Sec5.6) -- forget/remember_device=False are the only
+# intended ways to end a pairing -- so this exists only so the cookie
+# survives ordinary browser housekeeping, not as a real expiry mechanism.
+COOKIE_MAX_AGE = 60 * 60 * 24 * 365
+
+_ENTRY_FORM = """<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>monlet — enter PIN</title></head>
+<body>
+<h1>Enter the PIN shown in the terminal</h1>
+<form method="get">
+<input type="text" name="pin" inputmode="numeric" pattern="[0-9]*"
+       autofocus maxlength="4">
+<button type="submit">Connect</button>
+</form>
+</body>
+</html>
+"""
+
+
+def make_handler(*, pin: str, remember_device: bool, novnc_dir):
+    """Build the aiohttp route handler for GET /vnc_lite.html.
+
+    pin/remember_device/novnc_dir are captured in this closure rather than
+    read from module-level state, so a fresh handler (and fresh PIN) exists
+    per server -- important for tests, which start many short-lived servers
+    with different PINs in the same process.
+    """
+
+    async def handle_vnc_lite(request: web.Request) -> web.Response:
+        presented_token = request.cookies.get(COOKIE_NAME)
+        if auth.check_token(presented_token, auth.load_token()):
+            return web.FileResponse(novnc_dir / "vnc_lite.html")
+
+        presented_pin = request.query.get("pin", "")
+        if auth.check_pin(presented_pin, pin):
+            response = web.FileResponse(novnc_dir / "vnc_lite.html")
+            if remember_device:
+                token = auth.generate_token()
+                auth.store_token(token)
+                response.set_cookie(
+                    COOKIE_NAME,
+                    token,
+                    httponly=True,
+                    samesite="Lax",
+                    path="/",
+                    max_age=COOKIE_MAX_AGE,
+                )
+            return response
+
+        return web.Response(text=_ENTRY_FORM, content_type="text/html")
+
+    return handle_vnc_lite

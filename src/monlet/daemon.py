@@ -6,9 +6,11 @@ same way `first-light` (M4.5) does today -- create-on-connect (waiting for a
 client, sizing to its aspect ratio) is M6's job, once a real client exists
 to wait for. This module's serve() is barely more than first_light.run()
 wrapped in a socket server instead of a SIGINT handler: real client
-awareness, device tokens, and the connect/reconnect timeouts all still need
-to be built. Treat this as a scaffold that gets substantially rewritten in
-M6, not a finished daemon.
+awareness and the connect/reconnect timeouts still need to be built.
+`forget` now clears a real device token (auth.py), but nothing yet checks
+that token on an incoming connection -- that wiring lives in capture/web.py,
+still a TODO there. Treat this as a scaffold that gets substantially
+rewritten in M6, not a finished daemon.
 
 THE SHAPE:
 serve() runs first_light.run() as a background asyncio task (reusing that
@@ -30,7 +32,7 @@ from __future__ import annotations
 import asyncio
 import socket as socket_module
 
-from . import first_light, ipc, paths
+from . import auth, first_light, ipc, paths
 
 
 class _State:
@@ -42,6 +44,7 @@ class _State:
     def __init__(self) -> None:
         self.ready = False
         self.url: str | None = None
+        self.pin: str | None = None
         self.error: str | None = None
 
 
@@ -57,6 +60,7 @@ async def serve(
     bridge_port: int,
     vnc_port: int,
     CHANGEME_password: str,
+    remember_device: bool,
 ) -> None:
     """Run until an `off` command arrives, then tear down and return.
 
@@ -66,9 +70,10 @@ async def serve(
     state = _State()
     stop_event = asyncio.Event()
 
-    def on_ready(url: str) -> None:
+    def on_ready(url: str, pin: str) -> None:
         state.ready = True
         state.url = url
+        state.pin = pin
 
     async def run_first_light() -> None:
         try:
@@ -83,6 +88,7 @@ async def serve(
                 vnc_port=vnc_port,
                 CHANGEME_password=CHANGEME_password,
                 stop_event=stop_event,
+                remember_device=remember_device,
                 on_ready=on_ready,
             )
         except first_light.FirstLightError as exc:
@@ -125,7 +131,12 @@ async def _dispatch(command: dict, state: _State, stop_event: asyncio.Event) -> 
     if cmd == "status":
         return {
             "ok": True,
-            "data": {"ready": state.ready, "url": state.url, "error": state.error},
+            "data": {
+                "ready": state.ready,
+                "url": state.url,
+                "pin": state.pin,
+                "error": state.error,
+            },
         }
 
     if cmd == "off":
@@ -133,10 +144,12 @@ async def _dispatch(command: dict, state: _State, stop_event: asyncio.Event) -> 
         return {"ok": True, "data": {"stopping": True}}
 
     if cmd == "forget":
-        # M6's job -- device tokens don't exist yet (docs/ROADMAP.md M6).
-        # An honest "not implemented" beats a fake ok=true for a command
-        # that did nothing (working agreement: never a premature checkmark).
-        return {"ok": False, "error": "forget is not implemented until M6"}
+        # Clears the remembered device's token (auth.py). Safe to call even
+        # if nothing was ever paired -- clear_token() is a no-op then, so
+        # this always succeeds instead of needing a "nothing to forget"
+        # special case.
+        auth.clear_token()
+        return {"ok": True, "data": {"forgotten": True}}
 
     return {"ok": False, "error": f"unknown command: {cmd!r}"}
 

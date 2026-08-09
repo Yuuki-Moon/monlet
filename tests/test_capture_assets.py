@@ -45,6 +45,7 @@ def test_client_url_points_at_vnc_lite_html():
         web_port=7842,
         bridge_port=6080,
         password=PLACEHOLDER_PASSWORD,
+        pin="0042",
     )
     parsed = urlparse(url)
     assert parsed.scheme == "http"
@@ -59,10 +60,27 @@ def test_client_url_carries_the_bridge_port_and_password():
         web_port=7842,
         bridge_port=6080,
         password=PLACEHOLDER_PASSWORD,
+        pin="0042",
     )
     query = parse_qs(urlparse(url).query)
     assert query["port"] == ["6080"]
     assert query["password"] == [PLACEHOLDER_PASSWORD]
+
+
+def test_client_url_carries_the_pin():
+    # docs/BRIEF.md Sec5.6: "The QR-encoded URL includes the PIN as a token,
+    # so scanning skips typing it." Without this, every scan would still
+    # land on the PIN-entry page (capture/pairing.py), defeating the point
+    # of the QR code.
+    url = assets.client_url(
+        host="127.0.0.1",
+        web_port=7842,
+        bridge_port=6080,
+        password=PLACEHOLDER_PASSWORD,
+        pin="0042",
+    )
+    query = parse_qs(urlparse(url).query)
+    assert query["pin"] == ["0042"]
 
 
 def test_client_url_always_sets_view_only_true_never_false():
@@ -75,6 +93,7 @@ def test_client_url_always_sets_view_only_true_never_false():
         web_port=7842,
         bridge_port=6080,
         password=PLACEHOLDER_PASSWORD,
+        pin="0042",
     )
     query = parse_qs(urlparse(url).query)
     assert query["view_only"] == ["true"]
@@ -91,6 +110,7 @@ def test_client_url_urlencodes_a_password_with_special_characters():
         web_port=7842,
         bridge_port=6080,
         password=CHANGEME_with_special_chars,
+        pin="0042",
     )
     query = parse_qs(urlparse(url).query)
     assert query["password"] == [CHANGEME_with_special_chars]  # decoded back

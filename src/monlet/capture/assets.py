@@ -31,7 +31,9 @@ def novnc_dir() -> Path:
     return importlib.resources.files("monlet.capture") / "novnc"
 
 
-def client_url(*, host: str, web_port: int, bridge_port: int, password: str) -> str:
+def client_url(
+    *, host: str, web_port: int, bridge_port: int, password: str, pin: str
+) -> str:
     """The URL a tablet opens to view the virtual monitor.
 
     host/web_port: where the aiohttp server (capture/web.py) is serving
@@ -43,11 +45,17 @@ def client_url(*, host: str, web_port: int, bridge_port: int, password: str) -> 
     password: the per-run VNC password (D8) -- an internal implementation
     detail, capped at 8 characters, never shown to the user as their
     connection secret.
+    pin: this run's pairing PIN (docs/BRIEF.md Sec5.6), embedded so a
+    scanned QR code skips the PIN-entry page (capture/pairing.py) entirely
+    -- "the QR-encoded URL includes the PIN as a token, so scanning skips
+    typing it." A manually-typed URL has no pin here and hits the entry
+    page instead, which is the intended fallback.
     """
     query = urlencode(
         {
             "port": bridge_port,
             "password": password,
+            "pin": pin,
             "view_only": "true",  # see module docstring -- never "false"
             "scale": "true",  # fit the stream to the tablet's viewport
         }

@@ -52,6 +52,30 @@ def test_status_reports_the_url_once_ready(tmp_path, monkeypatch):
     assert backend.get_output_name() is None
 
 
+def test_status_reports_the_pairing_pin_once_ready(tmp_path, monkeypatch):
+    # PIN display is cosmetic-only so far (docs/ROADMAP.md M6) -- nothing
+    # checks it yet -- but the CLI's `monlet on` (cli_commands.cmd_on) needs
+    # it to print alongside the QR, and it never sees first_light.run()'s
+    # own stdout since that runs inside the detached daemon process. Same
+    # reasoning as why `url` is already in this reply.
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    socket_path = tmp_path / "monlet.sock"
+    fake = runner_that_finds_the_output()
+    fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
+    backend = backend_with(fake)
+
+    server = DaemonThread(
+        make_daemon_coro(socket_path, backend, fake, FakeBridgeModule())
+    )
+    try:
+        reply = wait_for_ready(socket_path)
+        assert len(reply["data"]["pin"]) == 4
+        assert reply["data"]["pin"].isdigit()
+    finally:
+        ipc.send_command(socket_path, {"cmd": "off"})
+        server.join()
+
+
 def test_off_stops_the_daemon_and_tears_down_the_backend(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
     socket_path = tmp_path / "monlet.sock"

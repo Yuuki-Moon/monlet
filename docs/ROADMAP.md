@@ -26,8 +26,8 @@ If it hasn't been run and checked by a human, it's `[~]`.
 ## Where I am right now
 
 > **M5 — Daemon, IPC, CLI is DONE `[x]`, user-verified over SSH (2026-08-09).**
-> **M6 is now IN PROGRESS `[~]`.** Three pieces have landed across this
-> milestone so far, `make check` green at 241 tests (was 226), **none
+> **M6 is now IN PROGRESS `[~]`.** Six pieces have landed across this
+> milestone so far, `make check` green at 252 tests (was 226), **none
 > user-verified against a real tablet yet:**
 >
 > 1. **ASCII QR code** (D26) — `monlet on` and `first-light` both print one
@@ -43,25 +43,88 @@ If it hasn't been run and checked by a human, it's `[~]`.
 >    `generate_token`, `store_token`/`load_token`/`clear_token` (durable,
 >    `paths.device_token_file()`, deliberately not the snapshot file — see
 >    D8/D19), and constant-time `check_pin`/`check_token`. 15 new tests,
->    written first and shown failing before the module existed. **Deliberately
->    NOT wired to anything yet** — `daemon.py`'s `forget` is still the old
->    stub, and `capture/web.py` still knows nothing about cookies or PIN
->    prompts. Both are separate follow-up work, kept out of this response on
->    purpose ("one module per response").
+>    written first and shown failing before the module existed.
+> 4. **`daemon.py`'s `forget` command now calls `auth.clear_token()`**
+>    instead of returning the old "not implemented" stub — `monlet forget`
+>    over a live daemon really clears the remembered device now. Test
+>    rewritten first (`test_forget_clears_the_remembered_device`, shown
+>    failing against the old stub before the fix), then the two-line change
+>    in `daemon.py`'s `_dispatch()`. (*Corrected in place per D14: this item
+>    originally said nothing yet checks a token on an incoming connection —
+>    item 6 below, the `capture/pairing.py` wiring, is exactly that check,
+>    so the stale cross-reference has been removed.*)
+> 5. **PIN display alongside the QR code.** `auth.generate_pin()` is now
+>    called once per run inside `first_light.run()` and printed next to the
+>    QR, in both `first-light` and `monlet on` (threaded through
+>    `on_ready(url, pin)` → `daemon.py`'s `_State`/`status` reply →
+>    `cli_commands.cmd_on()`, since the CLI process never sees the detached
+>    daemon's own stdout). (*Corrected in place per D14: this item
+>    originally called the PIN "cosmetic only." Item 6 below makes it real
+>    — `capture/pairing.py` now checks it. What's still true: a scanned QR
+>    code carries the PIN in its URL and connects directly; a manually-typed
+>    bare URL lands on the PIN-entry form instead.*) Test-first throughout;
+>    each new test shown failing before its fix (wrong `on_ready` arity,
+>    missing `pin` key, missing printed string). Splitting this out also
+>    pushed two files over the 200-line cap: `first_light.py`'s
+>    `d7_warning()`/`firewall_hint()` moved into a new `messages.py` (with
+>    its tests in `tests/test_messages.py`), and `tests/test_first_light.py`'s
+>    `run()`-orchestrator tests moved into a new `tests/test_first_light_run.py` —
+>    both are file-organization splits only, no behavior changed by the split
+>    itself.
 >
-> **Next up, still M6:** wire `auth.py` into the real HTTP path — PIN prompt
-> and cookie handling in `capture/web.py`, PIN display in the terminal
-> alongside the QR code, and flipping `daemon.py`'s `forget` stub over to
-> `auth.clear_token()`. After that: create-on-connect, the client-side JS
-> (reconnect, wake lock, fullscreen, screen-size reporting), and the VNC-port
-> security lockdown (D7) are all still open, unticked, in the checklist below.
+> 6. **The PIN and cookie now actually gate access** — new
+>    `src/monlet/capture/pairing.py`, the one place `capture/web.py` calls
+>    into `auth.py` (per `auth.py`'s own docstring). `GET /vnc_lite.html`
+>    checks, in order: a valid `monlet_device_token` cookie (remembered
+>    device, admitted with no PIN) → a matching `pin` query param (fresh
+>    pairing, mints and stores a new token if `remember_device` is on) →
+>    neither (serves a small inline PIN-entry form instead of the real
+>    page). `capture/web.py::start()` and `capture/assets.py::client_url()`
+>    both gained required `pin`/`remember_device` parameters — no
+>    defaults, same style as `CHANGEME_password` — threaded all the way
+>    through `first_light.py::run()`, `daemon.py::serve()`,
+>    `daemon_cli.py`, and `first_light_cli.py` (the latter two read
+>    `config.load().remember_device`, which already existed as a config
+>    field with nothing reading it until now). PIN generation in
+>    `first_light.run()` moved earlier — before the web server starts,
+>    since the gate needs it from the first request onward.
+>    **Found and fixed a real, live bug while wiring this, not a test
+>    artifact:** `auth.check_token(presented, stored)` crashed with
+>    `TypeError` whenever `presented` was `None` — which is exactly what
+>    `request.cookies.get()` returns on every normal request with no
+>    cookie sent at all (the majority case, e.g. every first-ever visit).
+>    The function only guarded `stored is None`, not `presented is None`.
+>    Caught by a new test (`test_check_token_rejects_when_nothing_presented`)
+>    before `pairing.py` was even finished, fixed in `auth.py` itself,
+>    `docs/DECISIONS.md`-worthy but folded into this session rather than a
+>    separate response since it's a one-line, obviously-correct fix to code
+>    from an earlier session. Test-first throughout, including an
+>    end-to-end test (`test_first_light_pairing.py`) that starts a real
+>    `first_light.run()`, fetches the exact URL `on_ready` receives against
+>    a live aiohttp server, and confirms it actually admits — not just that
+>    a PIN-shaped string appears somewhere. **Still not built:** no HTTPS
+>    anywhere in this project (LAN-only by design), so the cookie has no
+>    `Secure` flag and travels in plain text, same trust model as the VNC
+>    password already has (D8) — stated explicitly in `pairing.py`'s own
+>    docstring, not hidden.
+>
+> **Next up, still M6:** create-on-connect (the virtual monitor is created
+> only after a client connects and reports its screen size, not eagerly on
+> `on`) — a genuinely large, separate architectural change (new daemon
+> state machine, a new control-channel route, a vendored-`vnc_lite.html`
+> edit needing its own decision record, connect/reconnect timeout logic,
+> and sizing math), scoped but deliberately deferred to its own dedicated
+> session rather than folded in here. After that: the client-side JS
+> (reconnect, wake lock, fullscreen) and the VNC-port security lockdown
+> (D7) are all still open, unticked, in the checklist below.
 
 **The four things M6 needs to know from M5** — everything else about M5 is in
 `docs/archive/HISTORY.md`:
 
-1. **`forget` is a deliberate stub**, not a bug and not an oversight. It
-   returns `{"ok": false, "error": "not implemented until M6"}` because device
-   tokens do not exist until M6 creates them. M6 implements it for real.
+1. **`forget` was a deliberate M5 stub**, not a bug and not an oversight. It
+   returned `{"ok": false, "error": "not implemented until M6"}` because device
+   tokens did not exist until M6 created them. **Now implemented for real**
+   (this session) — it calls `auth.clear_token()`.
 2. **"No client connects → tear down" was never M5's job.** It belongs to
    create-on-connect, which is an M6 concept. It is listed in M6's checklist
    below, correctly unticked.
@@ -102,7 +165,7 @@ checklists does not hide them.** Full wording is in the archive.
 | M4 | "Already running" / "failed to start" error paths for `krfb-virtualmonitor` | Unit-tested only. Nothing failed in ten live rounds, so these paths ran zero times. The same failure shape *was* live-verified in M4.5 — but for `websockify`, a different program. |
 | M4 | Unsupported-combo message | Only KDE-on-Wayland has ever run. The X11, GNOME and wlroots branches have never executed outside a unit test. |
 | M4 | Polling for the output name | The polling code works, but a fast machine cannot tell correct polling from a lucky fixed sleep. Re-check if it ever runs in a VM. |
-| M5 | `forget` | Deliberate stub — see point 1 above. |
+| M5 | `forget` | **Resolved in M6** — no longer a stub, see "where I am right now" above. Not yet user-verified against a live daemon by hand, only by the automated test. |
 
 ---
 
@@ -255,12 +318,25 @@ Only tick these boxes after *you* have seen each result.
       browser tab and returning; the top open complaint against similar tools
 - [ ] **Screen Wake Lock** on the client so the tablet stops sleeping
 - [ ] Stable port and URL across restarts (never randomized)
-- [ ] **Remembered device (required, §5.6):** last paired device reconnects by
-      opening the same page — no QR, no PIN, survives a restart
-- [ ] Device token generated on successful PIN pairing, stored in app state
-      (never in the display snapshot file)
-- [ ] Exactly one remembered device; pairing a new one replaces it
-- [ ] Config toggle to disable remembering (default on)
+- [~] **Remembered device (required, §5.6):** last paired device reconnects by
+      opening the same page — no QR, no PIN, survives a restart. Built and
+      test-verified end-to-end (`capture/pairing.py`, `tests/
+      test_capture_pairing.py`, `tests/test_first_light_pairing.py`) —
+      **not yet verified by a human against a real tablet.** Check: pair
+      once with the PIN, restart `monlet`, reopen the same URL with no PIN
+      — should connect immediately.
+- [~] Device token generated on successful PIN pairing, stored in app state
+      (never in the display snapshot file). Built and test-verified
+      (`auth.store_token()`, called from `pairing.py` on a successful PIN
+      match) — not yet verified against a real browser's cookie jar.
+- [~] Exactly one remembered device; pairing a new one replaces it. Built
+      and test-verified (`auth.store_token()` always overwrites, no list)
+      — not yet verified with two real devices.
+- [~] Config toggle to disable remembering (default on). `config.remember_device`
+      already existed as a field; now actually read and wired through
+      (`pairing.py` skips minting a cookie when it's `False`) — the config
+      *wizard* to flip it still doesn't exist (M7), so today it can only be
+      changed by hand-editing the TOML file once `config.save()` exists.
 - [x] **FIRST, BEFORE ANY CAPTURE CODE EXISTS: extend `tests/test_leak.py` to
       the capture strings** (`websockify`, `novnc`, `gstreamer`). It is ~3
       lines and passes trivially while `capture/` is empty. **Do this as the

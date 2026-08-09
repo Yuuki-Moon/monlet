@@ -90,6 +90,7 @@ async def _async_main() -> int:
             bridge_port=BRIDGE_PORT,
             vnc_port=VNC_PORT,
             CHANGEME_password=CHANGEME_password,
+            remember_device=cfg.remember_device,
         )
     finally:
         logging.info("monletd stopped")

@@ -33,16 +33,25 @@ class _FakeSendCommand:
         return step
 
 
-def _ready_reply(url="http://1.2.3.4:7842/x"):
-    return {"ok": True, "data": {"ready": True, "url": url, "error": None}}
+def _ready_reply(url="http://1.2.3.4:7842/x", pin="0042"):
+    return {
+        "ok": True,
+        "data": {"ready": True, "url": url, "pin": pin, "error": None},
+    }
 
 
 def _not_ready_reply():
-    return {"ok": True, "data": {"ready": False, "url": None, "error": None}}
+    return {
+        "ok": True,
+        "data": {"ready": False, "url": None, "pin": None, "error": None},
+    }
 
 
 def _error_reply(message):
-    return {"ok": True, "data": {"ready": False, "url": None, "error": message}}
+    return {
+        "ok": True,
+        "data": {"ready": False, "url": None, "pin": None, "error": message},
+    }
 
 
 def test_on_spawns_the_daemon_and_reports_the_url_once_ready():
@@ -57,6 +66,22 @@ def test_on_spawns_the_daemon_and_reports_the_url_once_ready():
 
     assert exit_code == 0
     assert fake_runner.spawns  # the daemon was spawned
+
+
+def test_on_prints_the_pairing_pin_alongside_the_qr(capsys):
+    # PIN display is cosmetic-only so far (docs/ROADMAP.md M6) -- nothing
+    # checks it yet -- but it must reach the terminal the same run the QR
+    # does, since typing the PIN is the fallback for a device that can't
+    # scan (docs/BRIEF.md Sec5.6).
+    fake_runner = FakeRunner()
+    send_command = _FakeSendCommand(replies=[_NOT_RUNNING, _ready_reply(pin="1234")])
+
+    exit_code = cli_commands.cmd_on(
+        fake_runner, send_command=send_command, poll_interval=0
+    )
+
+    assert exit_code == 0
+    assert "1234" in capsys.readouterr().out
 
 
 def test_on_does_not_spawn_a_second_daemon_if_one_is_already_running():

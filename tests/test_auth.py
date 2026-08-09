@@ -108,4 +108,15 @@ def test_check_token_rejects_when_nothing_stored():
     # stored=None means no device has ever paired -- must never match
     # anything, including an empty string presented by a malicious client.
     assert auth.check_token("anything", None) is False
+
+
+def test_check_token_rejects_when_nothing_presented():
+    # presented=None happens on every real request with no cookie sent at
+    # all (the normal case for a first-ever visit) -- request.cookies.get()
+    # returns None, not "". Found live while wiring capture/pairing.py:
+    # secrets.compare_digest(None, stored) raises TypeError instead of
+    # returning False, which would have crashed every unauthenticated
+    # request instead of politely rejecting it.
+    auth.store_token("abc123")
+    assert auth.check_token(None, "abc123") is False
     assert auth.check_token("", None) is False

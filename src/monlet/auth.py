@@ -101,13 +101,19 @@ def check_pin(presented: str, expected: str) -> bool:
     return secrets.compare_digest(presented, expected)
 
 
-def check_token(presented: str, stored: str | None) -> bool:
+def check_token(presented: str | None, stored: str | None) -> bool:
     """True if `presented` matches the remembered device's token.
 
     `stored` is None when no device has ever paired -- must reject
     everything in that case, including an empty string, rather than letting
     two "nothing"s accidentally compare equal.
+
+    `presented` is also None on every real request with no cookie sent at
+    all (the normal, majority case) -- a browser's request.cookies.get()
+    returns None, not "", when the cookie is absent. secrets.compare_digest
+    requires two str/bytes arguments and raises TypeError on None, so both
+    None cases are checked before it's ever called.
     """
-    if stored is None:
+    if stored is None or presented is None:
         return False
     return secrets.compare_digest(presented, stored)

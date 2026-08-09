@@ -74,6 +74,7 @@ def make_daemon_coro(socket_path, backend, fake_runner, bridge_module):
             bridge_port=6080,
             vnc_port=5905,
             CHANGEME_password="CHANGEME1",
+            remember_device=True,
         )
 
     return coro

@@ -13,19 +13,25 @@ from daemon_helpers import (
     make_daemon_coro,
     wait_for_ready,
 )
-from monlet import ipc
+from monlet import auth, ipc
 
 
-def test_forget_is_an_honest_not_implemented_stub(tmp_path, monkeypatch):
-    # M6 gives `forget` something real to do (device tokens don't exist
-    # until then). Until it does, this must say so honestly rather than
-    # silently returning ok=true for a command that did nothing -- see the
-    # working agreement's rule against premature-looking success.
+def test_forget_clears_the_remembered_device(tmp_path, monkeypatch):
+    # M6 gives `forget` something real to do: device tokens now exist
+    # (auth.py), so `forget` should actually clear the stored one instead of
+    # returning the old "not implemented" stub reply.
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    # Redirect auth.py's storage into tmp_path, same pattern as test_auth.py,
+    # so this test never touches a real home directory.
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     socket_path = tmp_path / "monlet.sock"
     fake = runner_that_finds_the_output()
     fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
     backend = backend_with(fake)
+
+    # A device is already remembered from some earlier pairing.
+    auth.store_token("some-remembered-token")
 
     server = DaemonThread(
         make_daemon_coro(socket_path, backend, fake, FakeBridgeModule())
@@ -33,8 +39,8 @@ def test_forget_is_an_honest_not_implemented_stub(tmp_path, monkeypatch):
     try:
         wait_for_ready(socket_path)
         reply = ipc.send_command(socket_path, {"cmd": "forget"})
-        assert reply["ok"] is False
-        assert "not implemented" in reply["error"].lower()
+        assert reply["ok"] is True
+        assert auth.load_token() is None
     finally:
         ipc.send_command(socket_path, {"cmd": "off"})
         server.join()

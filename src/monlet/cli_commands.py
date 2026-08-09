@@ -85,8 +85,9 @@ def cmd_on(
 
     print(f"Open this on your tablet: {data['url']}")
     # Pulled forward from M7 (D26), same reasoning as first_light.py's copy
-    # of this line -- no PIN yet, so this only saves typing the URL.
+    # of this line -- no PIN check exists yet, so this only saves typing.
     print(qr.render(data["url"]))
+    print(f"PIN: {data['pin']}")
     return 0
 
 
