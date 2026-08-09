@@ -663,3 +663,62 @@ teardown was also exercised once and worked without incident.
   the implementation did not fully deliver for one whole class of Python
   syntax. Recorded here rather than silently patched, because the same
   gap could plausibly recur wherever the detector is next extended.
+
+## D24 — Firewall silently blocked the web port; unconditional hint added, auto-open stays out of scope
+
+- **Date:** 2026-08-09 · **Status:** Settled (M4.5, small piece pulled
+  forward from M7 — see below)
+- **What was found:** with `first-light` running, a real tablet could not
+  connect at all — not a cursor problem, the page never loaded. `ss -tlnp`
+  showed the web server (port 7842), `websockify` (6080), and the raw VNC
+  port (5905) all correctly listening on `0.0.0.0`, so the server side was
+  never the issue. The machine's `ufw` was active with a **default-drop
+  input policy** (`DEFAULT_INPUT_POLICY="DROP"` in `/etc/default/ufw`) and
+  `/etc/ufw/user.rules` only explicitly allowed `22`, `1714:1764` (KDE
+  Connect), `5901`, and `6080` — port `7842` was never opened. `6080` was
+  open only by accident, left over from earlier ad-hoc testing in a
+  previous session, not because anything in the codebase or docs opened it
+  on purpose. Running `sudo ufw allow 7842/tcp` fixed the connection
+  immediately; the user then confirmed the cursor works correctly (closing
+  out D3, see its second 2026-08-09 addendum) from the same real device.
+- **This is the opposite problem to D7, not the same one.** D7 is the raw
+  VNC port being reachable from the whole LAN when it should be more
+  restricted (a security risk). This is the web page's own port being
+  *unreachable* when it needs to be open for the tool to work at all (a
+  usability blocker). Worth keeping distinct so a future fix for one does
+  not get assumed to cover the other.
+- **Decision:** print an unconditional, fixed hint alongside the printed
+  URL — `first_light.firewall_hint()` — naming the real port and an
+  example `ufw` command, *every run*, not just when a connection times
+  out. **Deliberately no firewall-type detection** (ufw vs. firewalld vs.
+  nftables, or whether the port is actually blocked) — D22 already
+  weighed exactly this question for the VNC port and rejected auto
+  detection as its own rabbit hole, and a false "you're fine, don't
+  worry about it" would be worse than a hint that's sometimes unneeded.
+- **This pulls one line of M7's checklist forward, on purpose, flagged
+  here rather than silently done.** `docs/ROADMAP.md` M7 already listed
+  "Firewall diagnostic: nothing connects in N seconds → message naming
+  the port and the likely firewall command" as a planned item, and
+  `docs/BRIEF.md` §5.9 names this exact feature ("Specific firewall
+  diagnostics") as low-cost and worth doing. The user hit this live,
+  during M4.5, and the fix is small enough (one pure function + one
+  `print()`, no new module, mirrors the existing `d7_warning()` pattern)
+  that finishing it now was cheaper than leaving a known dead end in
+  place until M7. The *timed* version — wait N seconds, detect no
+  connection, print then — is NOT built; this prints unconditionally,
+  every run, which is simpler and sufficient for now.
+- **What stays explicitly out of scope, for M8:** automatically opening
+  the port and restoring the previous firewall state on exit. This needs
+  sudo/polkit — `docs/BRIEF.md` §3.7's named-action `.policy` pattern, not
+  a raw `pkexec <command>` — which is M8's job (the dependency
+  bootstrapper, the only other milestone that already needs this same
+  privilege-escalation plumbing). Doing it here would mean mutating
+  system firewall state from a milestone (M4.5) whose whole point is a
+  throwaway end-to-end test, and building real polkit-authorized system
+  mutation ahead of the milestone that actually owns that concern.
+- **Tests first, per the working agreement:** `test_firewall_hint_names_the_web_port_and_a_command`
+  in `tests/test_first_light.py` was written and shown failing (function
+  didn't exist yet) before `firewall_hint()` was implemented.
+  `make check` green afterward (198 tests, was 197).
+- **Source:** live testing this session, `/etc/default/ufw`,
+  `/etc/ufw/user.rules`, `ss -tlnp` output.

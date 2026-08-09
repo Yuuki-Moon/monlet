@@ -25,30 +25,37 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **Current milestone:** M4.5 — First Light `[~]` **Cursor bug RESOLVED —
-> was operator error, not a code bug (2026-08-09, this session).** This
+> **Current milestone:** M4.5 — First Light `[~]` **Cursor bug CLOSED —
+> confirmed working on a real tablet by the user (2026-08-09).** This
 > session had live desktop access, unlike the one before it, so the D3
-> diagnostic plan finally ran for real. Ran `monlet first-light`,
-> snapshotted first. Moved the mouse onto the virtual monitor's off-screen
-> coordinate space (`1920,0`) and opened the printed URL in Firefox — a
-> real noVNC browser client, same code path a tablet uses. Because the
-> virtual monitor's captured desktop includes the Firefox window showing
-> that same desktop, the result recurses ("hall of mirrors"), and **the
-> cursor arrow was visible baked into the canvas pixels at every recursion
-> level** — proof it's genuinely in the streamed VNC content, not a
-> screenshot artifact. See `docs/DECISIONS.md` D3's second 2026-08-09
-> addendum for the full test. **No code change was needed.** The AI also
-> ran the background-workspace test in the same session (see below) —
-> **both were AI-verified against a real desktop, but per this file's own
-> rule, `[x]` needs the user's own eyes, not just the AI's** — see the
-> checklist below for exactly what's left to look at.
-> **What's still open, and needs a human, not more AI diagnosis:** (1) a
-> tablet/phone on the LAN actually opening the printed URL — this session
-> proved it works from Firefox on the same machine, never from a real
-> second device; (2) spot-checking the AI's cursor and
-> background-workspace findings above with your own eyes, since they were
-> established via screenshots and D-Bus/KWin scripting, not a literal
-> phone in hand.
+> diagnostic plan finally ran for real. AI diagnosis (Firefox as a
+> stand-in noVNC client, a recursive "hall of mirrors" self-capture
+> proving the cursor is genuinely baked into the streamed pixels) pointed
+> at operator error, not a bug — and the **user then confirmed it manually
+> on their actual tablet**, closing this out for real. No code change was
+> needed. See `docs/DECISIONS.md` D3's second 2026-08-09 addendum.
+> **Along the way, the user hit a second, separate problem: their tablet
+> couldn't connect at all — not a cursor issue, the page never loaded.**
+> Root cause: `ufw` (active, default-drop input policy) was blocking port
+> 7842 (the web server), while port 6080 happened to be open by accident
+> from earlier testing. `sudo ufw allow 7842/tcp` fixed it. **This is a
+> different problem from D7** (D7 is the VNC port being too exposed; this
+> is the web port being too closed) — see `docs/DECISIONS.md` D24. Per the
+> user's explicit direction, one small piece of M7's already-planned
+> "firewall diagnostic" checklist item was pulled forward and built this
+> session: `first_light.firewall_hint()` now prints a fixed suggestion
+> (naming the real port and a `ufw` command) alongside the URL on every
+> run. Tests written first and shown failing, then implemented — 198
+> tests now (was 197), `make check` green. **Automatically opening the
+> port and restoring it on exit is explicitly NOT built** — that needs
+> sudo/polkit, which is M8's job (the dependency bootstrapper), not
+> M4.5's; see D24 for the full reasoning.
+> **What's still open:** a tablet/phone on the LAN opening the printed URL
+> now has two confirmations from the user this session (cursor works,
+> connection works once the firewall was opened) — but the
+> background-workspace test is still only AI-verified (screenshots, raw
+> framebuffer captures, KWin scripting), not yet watched live by the user
+> on their own device.
 > **This session's diagnostic work (2026-08-09), in full:** snapshotted
 > before touching anything. Ran `first-light`, captured the cursor via
 > `gvnccapture` with the mouse over the virtual monitor's space vs. not —
@@ -542,20 +549,18 @@ sub-problem. Ten live cycles left zero drift, so it does not.
 no PIN, no polish. One foreground command that creates the monitor, serves a
 page, and stops on Ctrl+C.
 
-- [~] One command runs the whole chain in the foreground — `monlet
-      first-light` (`python -m monlet first-light` also works). AI-verified
-      against the real desktop, twice more this session on top of the
-      original run: virtual monitor created, page served, `websockify`
-      bridge listening, Ctrl+C tore everything down cleanly, display
-      byte-identical to baseline afterward. **Still not yet verified from
-      an actual second-device tablet browser** — this session used Firefox
-      on the same machine as a stand-in real noVNC client, which settles
-      the cursor and background-workspace questions but not "does a phone
-      on the LAN actually reach this."
-- [~] Virtual monitor created, page served — confirmed with `kscreen-doctor`,
-      `curl`, `ss`, and (this session) a real Firefox noVNC session, all
-      from the same machine. **Still not confirmed from a second device on
-      the LAN.**
+- [x] One command runs the whole chain in the foreground — `monlet
+      first-light` (`python -m monlet first-light` also works).
+      **User-confirmed from an actual tablet browser this session
+      (2026-08-09)** — after opening port 7842/tcp in `ufw` (see D24),
+      the user connected for real and confirmed the cursor is visible.
+      Also AI-verified multiple times: virtual monitor created, page
+      served, `websockify` bridge listening, Ctrl+C tore everything down
+      cleanly, display byte-identical to baseline afterward.
+- [x] Virtual monitor created, page served — **user-confirmed from a real
+      tablet on the LAN this session**, after opening the firewall (D24).
+      Also confirmed with `kscreen-doctor`, `curl`, `ss`, and a real
+      Firefox noVNC session from the same machine.
 - [x] Ctrl+C tears everything down cleanly — AI-verified multiple times now:
       by design (SIGINT via `asyncio`'s signal handler, exercised again
       this session with no orphans), and by accident twice more this
@@ -563,14 +568,16 @@ page, and stops on Ctrl+C.
       orphaned the real processes each time; `monlet --recover` cleaned
       them up correctly every time, display ended up byte-identical to
       baseline). See `docs/DECISIONS.md` D22.
-- [~] **Cursor is visible on the virtual screen.** **RESOLVED this session
-      (2026-08-09) — was operator error, not a bug.** With the mouse over
-      the virtual monitor's off-screen coordinate space, a real Firefox
-      noVNC client (not `gvnccapture`) showed the cursor baked into the
-      streamed canvas pixels, confirmed via a recursive self-capture
-      showing the cursor at every nesting level. No code change needed.
-      See `docs/DECISIONS.md` D3's second 2026-08-09 addendum for the full
-      test. **AI-verified via screenshots; not yet eyeballed by a human.**
+- [x] **Cursor is visible on the virtual screen.** **RESOLVED and
+      user-confirmed this session (2026-08-09) — was operator error, not
+      a bug.** AI diagnosis first: with the mouse over the virtual
+      monitor's off-screen coordinate space, a real Firefox noVNC client
+      (not `gvnccapture`) showed the cursor baked into the streamed canvas
+      pixels, confirmed via a recursive self-capture showing the cursor
+      at every nesting level. **The user then confirmed it manually on
+      their actual tablet** — no code change was needed. See
+      `docs/DECISIONS.md` D3's second 2026-08-09 addendum for the full
+      test.
 - [~] **Background-workspace test:** put a video on the virtual screen, switch
       your primary display to another workspace/activity, confirm the
       client still updates (a known 1-fps trap in similar tools).
@@ -583,16 +590,23 @@ page, and stops on Ctrl+C.
       raw-framebuffer captures 3 seconds apart, ~3,440 differing pixels —
       not frozen. **AI-verified via screenshots and raw captures; not yet
       watched live by a human.**
+- [x] **Firewall hint printed alongside the URL.** Added this session
+      (2026-08-09), one small piece of M7's checklist pulled forward early
+      — see `docs/DECISIONS.md` D24. `first_light.firewall_hint()` prints
+      a fixed suggestion (real port number, example `ufw` command) every
+      run, unconditionally — no firewall-type detection. Tests written
+      first and shown failing, then implemented; `make check` green (198
+      tests, was 197). **Automatic port-opening/restoring is explicitly
+      NOT built** — needs sudo/polkit, scoped to M8.
 - [x] Committed as a real part of the codebase, not a throwaway — 7 commits,
       209 tests, `make check` green.
 
 **Done when:** you drag a window onto the virtual screen and see it on your
-tablet — from code you wrote, not from manual shell commands. **The cursor
-and background-workspace questions are now AI-verified and, per the evidence
-gathered this session, believed to work correctly — but per this file's own
-rule, `[x]` needs your own eyes, not the AI's screenshots. What's still
-genuinely unverified by anyone: a second physical device on the LAN opening
-the printed URL and seeing the desktop at all.**
+tablet — from code you wrote, not from manual shell commands. **User-verified
+this session: the cursor works and the connection works (once the firewall
+was opened, see D24), from a real tablet on the LAN.** The
+background-workspace test is still only AI-verified — per this file's own
+rule, `[x]` needs your own eyes, not the AI's screenshots.
 
 **Why this exists:** without it, the first working version arrives around
 session 15. With it, roughly session 9. Everything after this milestone is
@@ -706,8 +720,14 @@ the M7 checklist properly when M7 is actually planned.
 - [ ] 3-second "press any key to reconfigure" countdown on start
 - [ ] Countdown degrades safely over SSH and in a bare TTY
 - [ ] Clear error messages — no Python tracebacks in your face
-- [ ] **Firewall diagnostic:** nothing connects in N seconds → message naming
-      the port and the likely firewall command, not a generic timeout
+- [x] **Firewall hint — the unconditional, print-always piece — done early,
+      in M4.5 (2026-08-09), not here.** `first_light.firewall_hint()`
+      prints the real port and an example `ufw` command alongside the URL
+      on every run. See `docs/DECISIONS.md` D24 for why it was pulled
+      forward. **What's still M7's to build:** the *timed* version —
+      detect that N seconds passed with no client connecting, and only
+      print the hint then, replacing (or supplementing) the current
+      always-on version.
 
 **Done when:** it looks good in Konsole, doesn't break in `xterm`, and doesn't
 hang over SSH.
@@ -725,6 +745,16 @@ hang over SSH.
 - [ ] The polkit `.policy` file authorizing exactly that script
 - [ ] GUI prompt via `pkexec` — nothing user-controlled interpolated in
 - [ ] Fallback: no polkit / SSH session → print the exact command, never hang
+- [ ] **Automatic firewall port-opening, with restore on exit** (scoped here,
+      not M4.5/M7 — see `docs/DECISIONS.md` D24 for the finding that
+      motivated this and why it waited). Needs the same polkit
+      `.policy`/`pkexec` plumbing as the installer above, not a second
+      mechanism: detect the port is closed, prompt via the named policy
+      action to open it, and **remember it was closed so it can be put
+      back on exit** — leaving a hole open forever after the program quits
+      would be its own new problem. Firewall-type detection (ufw vs.
+      firewalld vs. nftables) is real scope here that M4.5's print-only
+      hint deliberately skipped.
 
 **Done when:** it installs a missing dependency on your machine via a GUI
 prompt, and over SSH it prints instructions instead of hanging.
@@ -874,6 +904,7 @@ Append one line per session. Newest at the bottom. Never rewrite history here.
 | 2026-08-09 | M4.5 | Built First Light in 7 commits: the capture leak test first (before any capture code, per the working agreement — this is the "arrive first" rule from the M4 log entry above, actually followed this time), vendored noVNC with the D3 cursor patch applied, `capture/assets.py`, `capture/web.py` (aiohttp), `capture/bridge.py` (`websockify`), then `first_light.py`/`first_light_cli.py` wiring it all to a real backend behind the new `monlet first-light` command. 209 tests passing (was 163), `make check` green throughout. **I then ran `monlet first-light` for real against the live desktop myself** (not the user — flagged clearly in this file as AI-verified, not user-verified, per the `[~]` marker) — snapshotted with `kscreen-doctor -o` first. Confirmed live: real `Virtual-monlet` output, web server serving the vendored page with correct MIME types, `websockify` listening and accepting WebSocket upgrades, the printed URL using the real LAN IP, and a clean SIGINT teardown leaving the display byte-identical to baseline. Separately, by accident, a backgrounded shell job got killed by a tool timeout mid-session, orphaning a real `krfb-virtualmonitor`/`websockify` pair — used `monlet --recover` to clean it up for real, which worked correctly and is a genuine unplanned exercise of `--recover` against exactly the failure mode this milestone could produce. **Found and fixed a real, pre-existing bug in the shared leak-test detector**, not introduced this session but exposed by it: `tokenize.STRING`/`NAME` alone cannot see inside an f-string on Python 3.12+, since PEP 701 tokenizes f-string text as `FSTRING_MIDDLE` instead — both `test_leak.py` and `test_leak_capture.py` were silently unable to catch a leak hidden in an f-string. Confirmed the bug with a throwaway leak file before fixing it, and reconfirmed the fix afterward; the throwaway file was deleted and never committed. `docs/ARCHITECTURE.md`'s `capture/` section was **wrong on disk** (planned a `base.py`/`registry.py` shape deliberately not built, since one implementation doesn't need an abstraction) and corrected in place. Two decisions recorded: D22 (aiohttp over `websockify --web`; D7's LAN exposure accepted as a known, warned-about gap for this milestone, real fix scoped to M6), D23 (the f-string leak-test bug). **M4.5 marked `[~]`, not `[x]`** — the code and server-side chain are done and AI-verified, but cursor visibility and the background-workspace test both need a real tablet browser, which is the user's step next. |
 | 2026-08-09 | M4.5 | **User tested from a real tablet browser: no cursor.** Re-confirmed the D3 patch is genuinely applied — read `src/monlet/capture/novnc/core/rfb.js` directly, the two `encs.push(...)` cursor-shape-request lines are absent, so this is not a patch-application bug. Root cause not found this session — three candidate causes recorded (server no longer composites at all; noVNC requests shape through some path other than the two deleted lines; or plain operator error, mouse not physically over the virtual monitor's screen space when tested). No live diagnostic was run — this needs a real desktop and a display snapshot first, per the working agreement, and that access wasn't available this session. Corrected `docs/DECISIONS.md` D3 in place with a dated addendum (not a silent rewrite) recording the failure and a concrete diagnostic plan for next time, and downgraded the ROADMAP cursor checklist item from `[ ]` to `[!]` since "confirmed broken" is a stronger claim than "not yet checked". Nothing else changed — no code touched this session, docs only. |
 | 2026-08-09 | M4.5 | **Cursor bug RESOLVED — operator error, not a code bug.** This session had live desktop access, so the D3 diagnostic plan from the entry above finally ran for real. Snapshotted first. With the mouse moved onto the virtual monitor's off-screen coordinate space, `gvnccapture` showed a cursor present/absent exactly as expected, then a real Firefox noVNC client (the printed `first-light` URL, not `gvnccapture`) showed the cursor baked into the streamed canvas — confirmed via a recursive self-capture ("hall of mirrors", since the captured desktop includes the browser showing itself) with the cursor visible at every nesting level, proving it's genuine stream content, not a screenshot artifact. No code change needed. Also ran the background-workspace test in the same session: mpv playing a moving pattern, dragged onto the virtual monitor by hand (KWin's scripting API refused to reposition windows programmatically — not chased further, not worth it for a one-off test), pinned "on all desktops" via a KWin script, then a second virtual desktop added/switched-to/removed via the same script (this machine normally has only one). Two raw captures 3 seconds apart on the other desktop differed by ~3,440 pixels — confirmed not frozen. Cleanup: extra desktop removed, mpv and Firefox killed, `first-light` torn down. Two more accidental orphan-cleanup exercises of `--recover` happened this session (background processes died to tool/shell timeouts, not code bugs) — both times `--recover` restored the display byte-identical to the pre-session snapshot; one clean SIGINT teardown also worked with no orphans. Corrected `docs/DECISIONS.md` D3 and `RESEARCH.md`'s cursor section in place with the resolution. Updated the M4.5 checklist: cursor and background-workspace items AI-verified (screenshots, raw captures, D-Bus/KWin scripting) but left at `[~]`, not `[x]`, since neither has been seen by human eyes yet, per this file's own rule. `make check` green throughout (197 tests, unchanged — docs only, no code touched). |
+| 2026-08-09 | M4.5 | **User confirmed the cursor works on a real tablet — D3 closed for real.** Separately, the user reported their tablet couldn't connect at all; found the actual cause: `ufw` (active, default-drop input policy) was blocking port 7842 (the web server), while port 6080 was open only by accident from earlier testing. `sudo ufw allow 7842/tcp` fixed it, and the user then confirmed the cursor from the same real device. Per the user's explicit direction ("the firewall command should be printed alongside the IP; in the future the program should handle opening the port and restoring previous settings"), pulled one small piece of M7's already-planned "firewall diagnostic" checklist item forward into M4.5: wrote a failing test for `first_light.firewall_hint()` first, confirmed it failed, then implemented it — a pure function mirroring the existing `d7_warning()` pattern, printing a fixed hint (real port, example `ufw` command) alongside the URL on every run, deliberately with no firewall-type detection (D22 already rejected that as its own rabbit hole for the VNC port). `make check` green, 198 tests (was 197). The automatic open-and-restore half of the user's request was explicitly NOT built — flagged to them as needing sudo/polkit, which is M8's job, not M4.5's — and recorded as a concrete M8 checklist item instead. Ticked the cursor checklist item to `[x]` (user-verified) and the "one command runs"/"virtual monitor created" items to `[x]` too, since the user's own connection this session covers both. Background-workspace stays `[~]` — still AI-only. Corrected `docs/DECISIONS.md` (new D24) and `docs/ROADMAP.md`'s M4.5/M7/M8 sections in place. |
 ```
 
 ---
@@ -905,4 +936,6 @@ becoming a fossil.
 | 2026-08-09 | **`capture/` seam built without `base.py`/`registry.py`.** `docs/ARCHITECTURE.md` had sketched that shape for M6; it landed in M4.5 instead, without it. | There is exactly one capture implementation and no second one planned soon enough to justify an abstraction — BRIEF §5.11 rule 3. The directory boundary that matters is already enforced by `tests/test_leak_capture.py`, independent of whether an ABC exists inside it. See D22. |
 | 2026-08-09 | **D7's raw-VNC-port LAN exposure accepted as a known, warned-about gap for M4.5**, not fixed. | `krfb-virtualmonitor --help-all` re-confirmed no bind-address option exists. A real fix (binding to localhost, or equivalent) needs more than this milestone's scope; automatic firewalling needs sudo/polkit, which is explicit M8 territory. `first_light.d7_warning()` names the real port and what protects it (the VNC password, D8) instead of proceeding silently. See D22. |
 | 2026-08-09 | **Leak-test detector fixed: it could not see inside f-strings.** Affects both `test_leak.py` and `test_leak_capture.py`, in place since D20 (M4). | `tokenize.STRING`/`NAME` alone misses PEP 701's `FSTRING_MIDDLE` token type (Python 3.12+, this project runs 3.14) — a leaked seam-specific string hidden inside an f-string was invisible to both leak tests this whole time. Found while writing `first_light.d7_warning()`; confirmed with a throwaway leak file both before and after the fix. See D23. |
+| 2026-08-09 | **New M4.5 feature, pulled forward from M7: `first_light.firewall_hint()`.** M7's checklist already listed a firewall diagnostic as planned; the print-only piece was built now instead of waiting. | The user hit a real, silent dead end — `ufw`'s default-drop policy blocked the web port with no error anywhere. The fix is small (one pure function, mirrors the existing `d7_warning()` pattern) and the user asked for it directly. See D24. |
+| 2026-08-09 | **New M8 requirement: automatic firewall port-opening, with restore on exit.** Not built this session — recorded as a concrete M8 checklist item. | The user asked for this explicitly ("the program should handle opening the port and restoring previous settings"). Needs the same polkit `.policy`/`pkexec` plumbing M8 already requires for the dependency installer — building it in M4.5 would mean mutating system firewall state from a milestone that's supposed to be a throwaway test, and inventing privilege-escalation code ahead of the milestone that owns that concern. See D24. |
 ```

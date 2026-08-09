@@ -81,6 +81,19 @@ def test_d7_warning_names_the_exposed_port():
     assert "LAN" in warning or "network" in warning.lower()
 
 
+def test_firewall_hint_names_the_web_port_and_a_command():
+    # docs/DECISIONS.md D24: a firewall (ufw, default-drop) silently blocked
+    # a real tablet from ever loading the page, with no error anywhere --
+    # this hint exists so a person hits a printed suggestion instead of a
+    # silent dead end. Deliberately no firewall-type detection (that was
+    # considered and rejected for auto-opening in D22 already) -- just a
+    # fixed, generic-enough hint naming the real port.
+    hint = first_light.firewall_hint(web_port=7842)
+    assert "7842" in hint
+    assert "firewall" in hint.lower()
+    assert "ufw" in hint.lower()
+
+
 class TestRunOrdering:
     """The ordering that matters: snapshot before mutation, teardown always.
 

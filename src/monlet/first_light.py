@@ -105,6 +105,25 @@ def d7_warning(*, vnc_port: int) -> str:
     )
 
 
+def firewall_hint(*, web_port: int) -> str:
+    """A printed suggestion if the tablet can't connect. See D24.
+
+    Deliberately does NOT try to detect which firewall is active or whether
+    the port is actually blocked -- docs/DECISIONS.md D22 already weighed
+    that for the VNC port and rejected it as its own rabbit hole across
+    ufw/firewalld/nftables, with a false "you're fine" being worse than an
+    unconditional hint. `ufw` is named as a concrete example command since
+    it's what this project has actually hit (D24), not because it's
+    guaranteed to be what any given machine uses.
+    """
+    return (
+        f"If your tablet can't connect, a firewall may be blocking port "
+        f"{web_port} (the page it needs to load first). Try:\n"
+        f"  sudo ufw allow {web_port}/tcp\n"
+        f"(or the equivalent command for your firewall, if not ufw)."
+    )
+
+
 async def run(
     *,
     backend: DisplayBackend,
@@ -153,6 +172,7 @@ async def run(
             password=CHANGEME_password,
         )
         print(f"Open this on your tablet: {url}")
+        print(firewall_hint(web_port=server.port))
         print("Press Ctrl+C to stop.")
 
         await stop_event.wait()
