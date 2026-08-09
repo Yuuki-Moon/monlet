@@ -7,14 +7,17 @@ drifting apart.
 The redirect_xdg_dirs fixture below is autouse, so EVERY test in the suite
 writes its snapshots into a temporary directory rather than the developer's
 real one. That is a safety property, not a convenience.
+
+The leak-test machinery (code_without_comments, find_leaks,
+python_files_outside, SRC) used to live in this file. Moved to
+leak_detector.py because this file was sitting exactly at the project's
+200-line cap. test_leak.py and test_leak_capture.py import it from there
+directly now.
 """
 
 from __future__ import annotations
 
-import io
 import json
-import tokenize
-from pathlib import Path
 
 import pytest
 
@@ -24,10 +27,6 @@ from monlet.runner import FakeRunner, Result
 # A password placeholder. Never a real secret — git history is permanent
 # (docs/DECISIONS.md D15).
 PLACEHOLDER_PASSWORD = "CHANGEME"
-
-# The source tree the leak tests grep. Shared here because two files need
-# it: test_leak.py (KDE strings) and test_leak_capture.py (capture strings).
-SRC = Path(__file__).parent.parent / "src" / "monlet"
 
 
 @pytest.fixture(autouse=True)
@@ -70,70 +69,6 @@ def a_snapshot(**overrides) -> state.Snapshot:
 
 def joined_calls(fake: FakeRunner) -> list[str]:
     return [" ".join(c) for c in fake.calls]
-
-
-# --- Leak-test machinery ---------------------------------------------------
-#
-# Shared by test_leak.py (KDE strings must stay in display/kde_*.py) and
-# test_leak_capture.py (websockify/novnc/gstreamer must stay in capture/).
-# Both files check "did a real seam-specific string escape into code that
-# should be generic", just for a different seam — so the detector lives once,
-# here, rather than as two copies that could quietly drift apart.
-
-
-def code_without_comments(path: Path) -> str:
-    """Return the file's code with comments and docstrings removed.
-
-    Uses Python's own tokenizer rather than guessing with regexes, so it
-    cannot be fooled by a `#` inside a string or a quote inside a comment.
-
-    A STRING token at the start of a logical line is a docstring (nothing
-    uses its value), so it is dropped. A string used as a real value — like
-    the command list `["kscreen-doctor", "-j"]` — never sits there, so it
-    survives and is still checked. That is the distinction this test cares
-    about: prose versus code.
-    """
-    kept: list[str] = []
-    at_line_start = True
-
-    for token in tokenize.generate_tokens(io.StringIO(path.read_text()).readline):
-        if token.type == tokenize.COMMENT:
-            continue
-        if token.type == tokenize.STRING and at_line_start:
-            continue  # a docstring: its value is never used
-        if token.type == tokenize.STRING:
-            kept.append(token.string)
-        elif token.type == tokenize.NAME:
-            kept.append(token.string)
-
-        if token.type in (tokenize.NEWLINE, tokenize.NL, tokenize.INDENT):
-            at_line_start = True
-        elif token.type not in (tokenize.COMMENT, tokenize.DEDENT):
-            at_line_start = False
-
-    return "\n".join(kept).lower()
-
-
-def find_leaks(path: Path, needles: list[str], exempt: str = "") -> list[str]:
-    """Which of `needles` genuinely appear in `path`'s code (not comments).
-
-    `exempt` is lowercased and stripped out before checking — used to let a
-    product tagline like "KDE Plasma" through without flagging every file
-    that describes what monlet is for.
-    """
-    code = code_without_comments(path)
-    if exempt:
-        code = code.replace(exempt, "")
-    return [needle for needle in needles if needle in code]
-
-
-def python_files_outside(dirname: str) -> list[Path]:
-    """.py files under src/monlet, excluding one subdirectory and caches."""
-    return [
-        p
-        for p in SRC.rglob("*.py")
-        if dirname not in p.parts and "__pycache__" not in p.parts
-    ]
 
 
 # --- KDE display-backend helpers -----------------------------------------

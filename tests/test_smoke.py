@@ -21,9 +21,10 @@ def test_cli_parser_builds():
 
 
 def test_cli_accepts_every_documented_command():
-    # The commands from docs/BRIEF.md §5.2.
+    # The commands from docs/BRIEF.md §5.2, plus first-light (M4.5, not in
+    # the original brief -- added later, see docs/ROADMAP.md).
     parser = cli.build_parser()
-    for command in ("on", "off", "status", "forget", "config"):
+    for command in ("on", "off", "status", "forget", "config", "first-light"):
         assert parser.parse_args([command]).command == command
 
 
@@ -39,6 +40,24 @@ def test_unimplemented_commands_exit_nonzero(capsys):
     # Stubs must fail honestly rather than pretending to have worked.
     assert cli.main(["status"]) != 0
     assert "not implemented" in capsys.readouterr().err
+
+
+def test_first_light_dispatches_to_the_real_command_not_the_stub(capsys, monkeypatch):
+    # first-light is real (M4.5), unlike "status" above -- this proves
+    # cli.main() actually reaches first_light_cli.cmd_first_light() instead
+    # of falling through to the generic "not implemented" stub message.
+    # Cleared XDG_CURRENT_DESKTOP/XDG_SESSION_TYPE so registry.detect_
+    # backend() reliably raises UnsupportedEnvironment regardless of what
+    # machine this test runs on -- the point here is dispatch, not a real
+    # backend, and this keeps the test fast and independent of the
+    # development machine's own session.
+    monkeypatch.delenv("XDG_CURRENT_DESKTOP", raising=False)
+    monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
+
+    exit_code = cli.main(["first-light"])
+
+    assert exit_code != 0
+    assert "not implemented" not in capsys.readouterr().err
 
 
 def test_recover_flag_runs_recovery_and_prints_the_report(

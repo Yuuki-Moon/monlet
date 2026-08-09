@@ -26,7 +26,7 @@ worth keeping, not coupling to delete.
 
 from __future__ import annotations
 
-from conftest import SRC, find_leaks, python_files_outside
+from leak_detector import SRC, find_leaks, python_files_outside
 
 # The strings that must not escape the capture backend.
 CAPTURE_STRINGS = ["websockify", "novnc", "gstreamer"]

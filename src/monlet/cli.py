@@ -5,7 +5,9 @@ socket, prints the reply, and exits. It must never do real work itself, and it
 must never import Qt: `--recover` has to work over SSH with no graphical
 session.
 
-TODO(M5): wire these up to the daemon. Every command is a stub for now.
+TODO(M5): wire the real commands (on/off/status/forget/config) up to the
+daemon -- they are stubs for now. `--recover` (M3) and `first-light` (M4.5)
+are both real already; neither talks to a daemon, on purpose.
 """
 
 from __future__ import annotations
@@ -16,6 +18,12 @@ import sys
 from . import __version__
 from . import recover as recover_module
 from .runner import Runner
+
+# Imported lazily inside main(), not at module level, even though this file
+# has no leak-test restriction on it: first_light_cli pulls in aiohttp and
+# the display/capture seams, which is unnecessary weight for every other
+# command (including --recover, which must stay as fast and dependency-free
+# as possible -- it is the emergency path).
 
 # Exit codes. 0 = success, 1 = general error, 2 = argparse usage error.
 EXIT_OK = 0
@@ -51,6 +59,13 @@ def build_parser() -> argparse.ArgumentParser:
         "forget", help="clear the remembered device; next connection needs the PIN"
     )
     subparsers.add_parser("config", help="interactive configuration wizard")
+    subparsers.add_parser(
+        "first-light",
+        help=(
+            "M4.5 only: foreground, no daemon, no PIN. Creates the monitor, "
+            "serves the page, prints a URL, tears down on Ctrl+C."
+        ),
+    )
 
     return parser
 
@@ -76,6 +91,11 @@ def main(argv: list[str] | None = None, *, runner: Runner | None = None) -> int:
     if args.command is None:
         print("monlet toggle is not implemented yet (M5).", file=sys.stderr)
         return EXIT_NOT_IMPLEMENTED
+
+    if args.command == "first-light":
+        from . import first_light_cli
+
+        return first_light_cli.cmd_first_light()
 
     print(f"monlet {args.command} is not implemented yet (M5).", file=sys.stderr)
     return EXIT_NOT_IMPLEMENTED

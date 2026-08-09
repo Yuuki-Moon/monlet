@@ -29,7 +29,7 @@ shared with test_leak_capture.py — same idea, different seam. See that file's
 
 from __future__ import annotations
 
-from conftest import SRC, find_leaks, python_files_outside
+from leak_detector import SRC, find_leaks, python_files_outside
 
 # The strings that must not escape the KDE backend.
 KDE_STRINGS = ["kscreen-doctor", "krfb-virtualmonitor", "kwin", "plasma"]
