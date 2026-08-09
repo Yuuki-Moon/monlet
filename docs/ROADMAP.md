@@ -25,37 +25,95 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **Current milestone:** M4.5 — First Light `[~]` **Cursor bug CLOSED —
-> confirmed working on a real tablet by the user (2026-08-09).** This
-> session had live desktop access, unlike the one before it, so the D3
-> diagnostic plan finally ran for real. AI diagnosis (Firefox as a
-> stand-in noVNC client, a recursive "hall of mirrors" self-capture
-> proving the cursor is genuinely baked into the streamed pixels) pointed
-> at operator error, not a bug — and the **user then confirmed it manually
-> on their actual tablet**, closing this out for real. No code change was
-> needed. See `docs/DECISIONS.md` D3's second 2026-08-09 addendum.
-> **Along the way, the user hit a second, separate problem: their tablet
-> couldn't connect at all — not a cursor issue, the page never loaded.**
-> Root cause: `ufw` (active, default-drop input policy) was blocking port
-> 7842 (the web server), while port 6080 happened to be open by accident
-> from earlier testing. `sudo ufw allow 7842/tcp` fixed it. **This is a
-> different problem from D7** (D7 is the VNC port being too exposed; this
-> is the web port being too closed) — see `docs/DECISIONS.md` D24. Per the
-> user's explicit direction, one small piece of M7's already-planned
-> "firewall diagnostic" checklist item was pulled forward and built this
-> session: `first_light.firewall_hint()` now prints a fixed suggestion
-> (naming the real port and a `ufw` command) alongside the URL on every
-> run. Tests written first and shown failing, then implemented — 198
-> tests now (was 197), `make check` green. **Automatically opening the
-> port and restoring it on exit is explicitly NOT built** — that needs
-> sudo/polkit, which is M8's job (the dependency bootstrapper), not
-> M4.5's; see D24 for the full reasoning.
-> **What's still open:** a tablet/phone on the LAN opening the printed URL
-> now has two confirmations from the user this session (cursor works,
-> connection works once the firewall was opened) — but the
-> background-workspace test is still only AI-verified (screenshots, raw
-> framebuffer captures, KWin scripting), not yet watched live by the user
-> on their own device.
+> **M5 — Daemon, IPC, CLI is built and AI-verified, NOT yet user-verified
+> (2026-08-09).** `ipc.py` (the Unix-socket wire protocol),
+> `daemon.py`/`daemon_cli.py` (monletd, wrapping `first_light.run()` behind
+> IPC instead of SIGINT), and `cli_commands.py` (the real on/off/status/
+> forget/toggle logic cli.py now dispatches to) are all written, tested
+> first (every new file's tests were written and shown failing before the
+> implementation), and `make check` is green at 222 tests (was 198).
+> **Scope decision, made explicit before writing any code:** `on` creates
+> the virtual monitor eagerly and immediately — the same thing
+> `first-light` (M4.5) already did — rather than waiting for a client to
+> connect first. Create-on-connect is a real M6 concept (it needs a real
+> client to size against) and building a placeholder for it now would have
+> been exactly the "speculative logic that looks like working code"
+> BRIEF §5.11 rule 3 warns against. Two consequences, recorded in M5's own
+> checklist below: `forget` is an honest not-implemented stub (device
+> tokens don't exist until M6), and the "no client connects, tear down"
+> timeout isn't built (there's no "waiting for a client" state yet for it
+> to apply to).
+> **Single-instance guard:** binding the Unix socket IS the guard
+> (`ipc.bind_or_detect_stale()`) — no separate PID file. Handles the classic
+> stale-socket-file gotcha (a previous daemon died without closing it) by
+> attempting a real connect before deciding the file is stale and safe to
+> replace.
+> **`scripts/daemon-verify.py` was run for real against the live desktop
+> this session, by the AI — not yet by the user.** Snapshotted first
+> (`kscreen-doctor -o -j`). It passed: `on` → `status` (reported running) →
+> no-arg toggle (turned it off) → `status` (reported not running) → `off`
+> (harmless no-op) → display byte-identical to baseline, no orphaned
+> processes. **While testing the failure path by hand afterward (running
+> `on`, then `--recover`, the way a real emergency would look), found and
+> fixed a genuine bug**, not a hypothetical one: `--recover` killed the
+> recorded `krfb-virtualmonitor` pid and the two known stray process names,
+> but the *daemon process itself* (`_run-daemon`) was not display-mutating
+> and had no recorded pid, so it survived — orphaned, still holding the
+> socket, still reporting "running" for a screen that no longer existed.
+> Fixed by adding `"_run-daemon"` to `recover.py`'s `STRAY_PROCESS_PATTERNS`
+> (test written and shown failing first). Re-ran the exact same live
+> sequence with the fix in place: all three real processes gone after
+> `--recover`, display byte-identical, `make check` green at 223 tests (was
+> 222). Full account in `docs/DECISIONS.md` D25. **Still marked `[~]`, not
+> `[x]`** — this was the AI running its own script, which is exactly the
+> kind of "AI said it worked" the working agreement distinguishes from a
+> real verification. **Next session, first thing: the user runs
+> `scripts/daemon-verify.py` themselves (or `monlet on`/`status`/`off` by
+> hand) before M5 gets ticked `[x]`.**
+> **A stale docstring reference was found and left alone, not silently
+> fixed:** `first_light_cli.py` and `test_first_light.py` both mention
+> `scripts/first-light-verify.py` as where M4.5's real-desktop verification
+> happened — that file was never actually created; the AI ran
+> `monlet first-light` directly by hand instead (see the M4.5 log entry
+> below). Flagging it here rather than quietly rewriting either the
+> docstrings or history, since M4.5 is already marked done and this is a
+> paperwork gap, not a functional one.
+
+> **M4.5 — First Light is DONE `[x]`, fully user-verified (2026-08-09).**
+> All three real-device questions this milestone existed to answer are now
+> settled by the user themselves, on their own tablet, not just by the AI:
+> the cursor is visible, the connection works, and the background-workspace
+> test passes (content kept streaming after switching KDE desktops). Full
+> story of how each was found and fixed:
+> **Cursor (D3):** root-caused by the AI via a real Firefox noVNC client
+> and a recursive "hall of mirrors" self-capture proving the cursor is
+> genuinely baked into the streamed pixels — operator error, not a bug, no
+> code change needed. User then confirmed manually on their actual tablet.
+> See `docs/DECISIONS.md` D3's second 2026-08-09 addendum.
+> **Connection (D24, new):** the user's tablet couldn't connect at all —
+> not a cursor issue, the page never loaded. Root cause: `ufw` (active,
+> default-drop policy) was blocking port 7842 (the web server); port 6080
+> happened to be open by accident from earlier testing. `sudo ufw allow
+> 7842/tcp` fixed it. **This is a different problem from D7** (D7 is the
+> VNC port being too exposed; this is the web port being too closed). Per
+> the user's direction, one small piece of M7's already-planned "firewall
+> diagnostic" item was pulled forward and built: `first_light.firewall_hint()`
+> now prints a fixed suggestion (real port, example `ufw` command)
+> alongside the URL on every run. Tests written first and shown failing,
+> then implemented — 198 tests (was 197), `make check` green. **Automatic
+> port-opening/restoring is explicitly NOT built** — needs sudo/polkit,
+> scoped to M8, not M4.5. See D24.
+> **Background-workspace test:** AI-verified first (mpv pinned "on all
+> desktops" via a KWin script, confirmed still updating via raw
+> framebuffer diffs after a desktop switch), then the **user ran it
+> themselves** and confirmed their tablet kept updating live. Worth
+> recording for next time: on this Plasma/Cachy OS build, the "on all
+> desktops" pin isn't a top-level window-menu item — it's nested under
+> "Select which desktop" → "All Desktops".
+> **Next milestone: M5 — Daemon, IPC, CLI.** `first-light`'s foreground,
+> no-daemon chain gets replaced by a real background daemon with
+> `on`/`off`/`status`/`forget`/toggle over a Unix socket. Per the working
+> agreement, plan mode first before any of it gets built.
 > **This session's diagnostic work (2026-08-09), in full:** snapshotted
 > before touching anything. Ran `first-light`, captured the cursor via
 > `gvnccapture` with the mouse over the virtual monitor's space vs. not —
@@ -543,7 +601,7 @@ sub-problem. Ten live cycles left zero drift, so it does not.
 
 ---
 
-## M4.5 — FIRST LIGHT (the early-testing milestone) `[~]`
+## M4.5 — FIRST LIGHT (the early-testing milestone) `[x]`
 
 **Goal: see it actually work, as early as possible.** No daemon, no tray, no QR,
 no PIN, no polish. One foreground command that creates the monitor, serves a
@@ -578,18 +636,20 @@ page, and stops on Ctrl+C.
       their actual tablet** — no code change was needed. See
       `docs/DECISIONS.md` D3's second 2026-08-09 addendum for the full
       test.
-- [~] **Background-workspace test:** put a video on the virtual screen, switch
+- [x] **Background-workspace test:** put a video on the virtual screen, switch
       your primary display to another workspace/activity, confirm the
       client still updates (a known 1-fps trap in similar tools).
-      **AI-verified this session (2026-08-09):** mpv playing a moving test
-      pattern, dragged onto the virtual monitor, pinned "on all desktops"
-      via KWin script (the fix for M1's mistake of a naive desktop switch
-      hiding the window instead of isolating the virtual output — a plain
-      desktop switch alone is NOT enough, the pin is required), then
-      switched to a second virtual desktop and back. Confirmed via two
-      raw-framebuffer captures 3 seconds apart, ~3,440 differing pixels —
-      not frozen. **AI-verified via screenshots and raw captures; not yet
-      watched live by a human.**
+      **USER-CONFIRMED this session (2026-08-09), from their own tablet.**
+      AI-verified first: mpv playing a moving test pattern, dragged onto
+      the virtual monitor, pinned "on all desktops" via KWin script, then
+      switched to a second virtual desktop and back — confirmed via two
+      raw-framebuffer captures 3 seconds apart, ~3,440 differing pixels,
+      not frozen. **The user then ran the test themselves** and confirmed
+      the tablet kept updating live when switching desktops. Worth noting
+      for next time: on this Plasma/Cachy OS build, the "on all desktops"
+      pin is NOT a top-level "More Actions" item — it's nested inside
+      "Select which desktop" → "All Desktops", one level deeper than the
+      AI's own KWin-script approach needed to know about.
 - [x] **Firewall hint printed alongside the URL.** Added this session
       (2026-08-09), one small piece of M7's checklist pulled forward early
       — see `docs/DECISIONS.md` D24. `first_light.firewall_hint()` prints
@@ -602,11 +662,11 @@ page, and stops on Ctrl+C.
       209 tests, `make check` green.
 
 **Done when:** you drag a window onto the virtual screen and see it on your
-tablet — from code you wrote, not from manual shell commands. **User-verified
-this session: the cursor works and the connection works (once the firewall
-was opened, see D24), from a real tablet on the LAN.** The
-background-workspace test is still only AI-verified — per this file's own
-rule, `[x]` needs your own eyes, not the AI's screenshots.
+tablet — from code you wrote, not from manual shell commands. **DONE, fully
+user-verified this session (2026-08-09):** the cursor works, the connection
+works (once the firewall was opened, see D24), and the background-workspace
+test passes — all confirmed by the user on their own tablet, not just by
+the AI.
 
 **Why this exists:** without it, the first working version arrives around
 session 15. With it, roughly session 9. Everything after this milestone is
@@ -618,32 +678,57 @@ done its job by proving the chain end-to-end.
 
 ---
 
-## M5 — Daemon, IPC, CLI `[ ]`
+## M5 — Daemon, IPC, CLI `[~]`
 
 **Goal:** the thing runs in the background and you can talk to it.
 
-- [ ] Daemon process — no Qt import, ever
-- [ ] Unix socket IPC (daemon ↔ CLI ↔ tray)
-- [ ] `on` — start, detach, exit cleanly
-- [ ] **`on` snapshots on every single run, before touching anything** —
+**Scope decision, 2026-08-09 (before any of this was built):** `on` creates
+the virtual monitor EAGERLY and immediately, by wrapping `first_light.run()`
+almost unchanged (M4.5's SIGINT wait replaced with an IPC `off` wait) —
+**not** the client-aware create-on-connect model `docs/ARCHITECTURE.md`
+sketches for M6. That model needs a real client to design against (device
+tokens, aspect-ratio sizing, the two connect/reconnect timeouts), none of
+which exist yet. Two checklist items below are consequences of that choice
+and are explicitly NOT built this milestone — see the notes next to them.
+
+- [~] Daemon process (`daemon.py` + `daemon_cli.py`) — no Qt import, ever
+- [~] Unix socket IPC (`ipc.py`) — daemon ↔ CLI. **Tray not built** (M9);
+      the protocol (one JSON object per line, see `ipc.py`'s docstring) has
+      no reason it wouldn't work for the tray too when M9 arrives.
+- [~] `on` — start, detach, exit cleanly
+- [~] **`on` snapshots on every single run, before touching anything** —
       noted 2026-08-04. Not a one-time setup step: the display config can
       change between runs (external monitor plugged in, resolution changed
       manually), so a stale snapshot from a previous session could restore
-      the WRONG layout. `state.capture()` + `state.write()` must run first,
-      unconditionally, every time `on` starts — same rule as the hand-run
-      test during M3 verification, just made automatic.
-- [ ] `off` — graceful teardown
-- [ ] `status` — read-only, touches nothing
-- [ ] `forget` — clears the remembered device so the next connection needs the PIN
-- [ ] no-argument toggle
-- [ ] Single-instance guard (don't start twice)
-- [ ] `systemd-detect-virt` at startup, logged — makes "why is this slow?"
-      answerable instantly
-- [ ] Logging to a file you can `tail`
-- [ ] Timeout: no client connects → tear down and log why
+      the WRONG layout. Satisfied for free: `daemon.serve()` calls
+      `first_light.run()`, which calls `backend.create()`, which already
+      writes its own snapshot first (D19) — nothing new needed here.
+- [~] `off` — graceful teardown
+- [~] `status` — read-only, touches nothing
+- [~] `forget` — **plumbing only.** The daemon-side handler is an honest
+      `{"ok": false, "error": "not implemented until M6"}` stub, not a fake
+      success — device tokens (what `forget` would actually clear) don't
+      exist until M6 (`docs/BRIEF.md` §5.6). The IPC round-trip and cli.py's
+      dispatch are real and tested; the behaviour behind it isn't yet.
+- [~] no-argument toggle
+- [~] Single-instance guard — `ipc.bind_or_detect_stale()`: binding the
+      socket itself is the guard, with the stale-file recovery case (a
+      previous daemon died without closing it) handled by probing with a
+      real connect attempt before deciding to unlink and rebind.
+- [~] `systemd-detect-virt` at startup, logged
+- [~] Logging to a file you can `tail` (`paths.log_file()`, via `daemon_cli.py`)
+- [ ] **Timeout: no client connects → tear down and log why — NOT built.**
+      This is create-on-connect's own concept (M6): with `on` creating the
+      monitor eagerly, there is no "waiting for a client" state for a
+      timeout to apply to yet. Revisit when M6 lands.
 
 **Done when:** `on`, `status`, `off`, and toggle all behave over SSH, and
-killing the terminal doesn't kill the daemon.
+killing the terminal doesn't kill the daemon. **AI-verified only so far**
+(`make check`, 223 tests, all green; `scripts/daemon-verify.py` run for
+real against the live desktop, plus a hand-run `on` → `--recover` failure
+test that found and fixed a real orphaned-daemon bug, D25) — **not yet run
+by the user against a real desktop.** Marked `[~]`, not `[x]`, until that
+happens.
 
 ---
 
@@ -905,6 +990,7 @@ Append one line per session. Newest at the bottom. Never rewrite history here.
 | 2026-08-09 | M4.5 | **User tested from a real tablet browser: no cursor.** Re-confirmed the D3 patch is genuinely applied — read `src/monlet/capture/novnc/core/rfb.js` directly, the two `encs.push(...)` cursor-shape-request lines are absent, so this is not a patch-application bug. Root cause not found this session — three candidate causes recorded (server no longer composites at all; noVNC requests shape through some path other than the two deleted lines; or plain operator error, mouse not physically over the virtual monitor's screen space when tested). No live diagnostic was run — this needs a real desktop and a display snapshot first, per the working agreement, and that access wasn't available this session. Corrected `docs/DECISIONS.md` D3 in place with a dated addendum (not a silent rewrite) recording the failure and a concrete diagnostic plan for next time, and downgraded the ROADMAP cursor checklist item from `[ ]` to `[!]` since "confirmed broken" is a stronger claim than "not yet checked". Nothing else changed — no code touched this session, docs only. |
 | 2026-08-09 | M4.5 | **Cursor bug RESOLVED — operator error, not a code bug.** This session had live desktop access, so the D3 diagnostic plan from the entry above finally ran for real. Snapshotted first. With the mouse moved onto the virtual monitor's off-screen coordinate space, `gvnccapture` showed a cursor present/absent exactly as expected, then a real Firefox noVNC client (the printed `first-light` URL, not `gvnccapture`) showed the cursor baked into the streamed canvas — confirmed via a recursive self-capture ("hall of mirrors", since the captured desktop includes the browser showing itself) with the cursor visible at every nesting level, proving it's genuine stream content, not a screenshot artifact. No code change needed. Also ran the background-workspace test in the same session: mpv playing a moving pattern, dragged onto the virtual monitor by hand (KWin's scripting API refused to reposition windows programmatically — not chased further, not worth it for a one-off test), pinned "on all desktops" via a KWin script, then a second virtual desktop added/switched-to/removed via the same script (this machine normally has only one). Two raw captures 3 seconds apart on the other desktop differed by ~3,440 pixels — confirmed not frozen. Cleanup: extra desktop removed, mpv and Firefox killed, `first-light` torn down. Two more accidental orphan-cleanup exercises of `--recover` happened this session (background processes died to tool/shell timeouts, not code bugs) — both times `--recover` restored the display byte-identical to the pre-session snapshot; one clean SIGINT teardown also worked with no orphans. Corrected `docs/DECISIONS.md` D3 and `RESEARCH.md`'s cursor section in place with the resolution. Updated the M4.5 checklist: cursor and background-workspace items AI-verified (screenshots, raw captures, D-Bus/KWin scripting) but left at `[~]`, not `[x]`, since neither has been seen by human eyes yet, per this file's own rule. `make check` green throughout (197 tests, unchanged — docs only, no code touched). |
 | 2026-08-09 | M4.5 | **User confirmed the cursor works on a real tablet — D3 closed for real.** Separately, the user reported their tablet couldn't connect at all; found the actual cause: `ufw` (active, default-drop input policy) was blocking port 7842 (the web server), while port 6080 was open only by accident from earlier testing. `sudo ufw allow 7842/tcp` fixed it, and the user then confirmed the cursor from the same real device. Per the user's explicit direction ("the firewall command should be printed alongside the IP; in the future the program should handle opening the port and restoring previous settings"), pulled one small piece of M7's already-planned "firewall diagnostic" checklist item forward into M4.5: wrote a failing test for `first_light.firewall_hint()` first, confirmed it failed, then implemented it — a pure function mirroring the existing `d7_warning()` pattern, printing a fixed hint (real port, example `ufw` command) alongside the URL on every run, deliberately with no firewall-type detection (D22 already rejected that as its own rabbit hole for the VNC port). `make check` green, 198 tests (was 197). The automatic open-and-restore half of the user's request was explicitly NOT built — flagged to them as needing sudo/polkit, which is M8's job, not M4.5's — and recorded as a concrete M8 checklist item instead. Ticked the cursor checklist item to `[x]` (user-verified) and the "one command runs"/"virtual monitor created" items to `[x]` too, since the user's own connection this session covers both. Background-workspace stays `[~]` — still AI-only. Corrected `docs/DECISIONS.md` (new D24) and `docs/ROADMAP.md`'s M4.5/M7/M8 sections in place. |
+| 2026-08-09 | M5 | Planned in plan mode first, per the working agreement — three open design forks (eager vs. deferred screen creation, socket-bind vs. PID-file single-instance guard, spawn() vs. double-fork detach) were put to the user as explicit questions before any code, rather than assumed. Built `ipc.py` (Unix-socket JSON protocol + `bind_or_detect_stale()`), `daemon.py`/`daemon_cli.py` (monletd, reusing `first_light.run()` almost unchanged via its new optional `on_ready` callback rather than duplicating its create-then-teardown ordering), and `cli_commands.py` (the real on/off/status/forget/toggle logic, kept out of `cli.py` itself to hold the "thin client" rule its own docstring states). Every new file's tests were written first and shown failing (`ImportError: cannot import name ...`) before the implementation existed, per the working agreement. `make check` green: 222 tests (was 198), all new modules under the 200-line cap, zero KDE/capture strings leaked outside their seams (`test_leak.py`/`test_leak_capture.py` both still pass unchanged). **`forget`'s daemon-side handler is a deliberate honest stub** (`{"ok": false, "error": "not implemented until M6"}`) rather than a fake success — device tokens don't exist until M6, and a premature `ok: true` for a command that did nothing would be exactly the kind of false checkbox the working agreement warns against. **Then ran `scripts/daemon-verify.py` for real** against the live desktop (snapshotted first) — `on`/`status`/toggle-off/`status`/`off` all passed, display byte-identical to baseline afterward, no orphaned processes. **While separately hand-testing the failure path (`on`, then `--recover`, simulating a real emergency), found a genuine live bug**: `--recover` killed the recorded `krfb-virtualmonitor` pid and the two known stray-process names, but the daemon process itself (`_run-daemon`) is not display-mutating, has no recorded pid, and wasn't in the stray-name list — it survived, orphaned, still reporting "running" for a screen `--recover` had just torn down. Fixed by adding `"_run-daemon"` to `recover.py`'s `STRAY_PROCESS_PATTERNS`, test written and shown failing first, then re-ran the exact live sequence again with the fix — all three real processes gone, display unchanged. Full account in `docs/DECISIONS.md` D25. `make check` green afterward at 223 tests (was 222, then 223 after the fix's own test). **M5 stays `[~]`, not `[x]`, despite all of this passing** — every verification above was the AI running its own script and its own by-hand commands, which is exactly the "AI said it worked" the working agreement distinguishes from a real one. **Next session, first thing: the user runs it themselves.** **Found and left visible, not silently fixed:** `first_light_cli.py` and `test_first_light.py` both reference a `scripts/first-light-verify.py` that was never actually created in M4.5 — the AI ran `monlet first-light` by hand instead that session. Not touched this session since M4.5 is already closed and this is a stale docstring, not a functional gap — flagged here so a future session doesn't go looking for a file that doesn't exist. |
 ```
 
 ---

@@ -722,3 +722,45 @@ teardown was also exercised once and worked without incident.
   `make check` green afterward (198 tests, was 197).
 - **Source:** live testing this session, `/etc/default/ufw`,
   `/etc/ufw/user.rules`, `ss -tlnp` output.
+
+## D25 — `--recover` orphaned the daemon itself; `_run-daemon` added to STRAY_PROCESS_PATTERNS
+
+- **Date:** 2026-08-09 · **Status:** Settled (M5)
+- **Decision:** `recover.py`'s `STRAY_PROCESS_PATTERNS` now includes
+  `"_run-daemon"` alongside `"krfb-virtualmonitor"` and `"websockify"`.
+- **Why, found LIVE, not by inspection:** running `monlet on` for real
+  (`.venv/bin/python -m monlet on`, a genuine `krfb-virtualmonitor` +
+  `websockify` + daemon process trio), then `monlet --recover`, showed the
+  daemon process (`python -m monlet _run-daemon`) survived. `--recover`
+  correctly killed the RECORDED pid (the backend's `krfb-virtualmonitor`
+  process, from the snapshot) and the two known stray process names — but
+  the daemon itself is neither: it never mutates the display directly (so
+  `state.py` never records its pid, only the backend's), and it wasn't in
+  the stray-name list because that list predates M5. Result: `monlet
+  status` kept reporting "running" with a URL, for a screen that
+  `--recover` had just torn down and restored — silently wrong, exactly
+  the kind of thing this project's whole safety story exists to prevent.
+- **Confirmed fixed, live, same session:** repeated the exact sequence
+  (`on` → confirm three real processes exist via `pgrep` → `--recover`)
+  with the fix in place. All three processes gone, `kscreen-doctor -o -j`
+  byte-identical to the pre-test baseline, socket file cleanly absent
+  after a subsequent graceful `off`. Also confirmed the stale-socket-file
+  recovery path in `ipc.bind_or_detect_stale()` handles the file
+  `--recover` leaves behind (it kills the process, not the socket file) —
+  a fresh `monlet on` bound past it without manual cleanup.
+- **Rejected:** recording the daemon's own pid in the snapshot the same
+  way `krfb-virtualmonitor`'s is recorded. Considered, but the daemon
+  isn't a display-mutating process and `state.Snapshot.pids` exists
+  specifically for those (`state.py`'s own docstring) — adding a second,
+  differently-sourced pid to the same field would blur what the field
+  means for a marginal simplification. A process-name pattern was already
+  the established mechanism for `krfb-virtualmonitor`/`websockify`
+  precisely because it can't rely on a recorded pid (docs/BRIEF.md §5.3
+  step 2's own wording: "plus any stray ... processes matching our naming
+  convention") — this is the same case, so it gets the same treatment.
+- **Test-first:** `test_kills_a_stray_orphaned_daemon_too` in
+  `tests/test_recover.py` was written and shown failing before the fix.
+  `make check` green afterward, 223 tests (was 222).
+- **Source:** live testing this session — real `krfb-virtualmonitor`,
+  `websockify`, and daemon processes, real `--recover`, real
+  `kscreen-doctor -o -j` diffs against a pre-test snapshot. Not simulated.

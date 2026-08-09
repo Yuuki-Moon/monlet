@@ -3,14 +3,18 @@
 > Module boundaries and data flow. Updated **when the shape changes**, not when
 > code changes.
 >
-> **Status: M4.5.** `display/` (M4) and a working, live-verified `capture/`
-> (M4.5, Path A only — see below) both exist, wired together by the
-> standalone `monlet first-light` command. The daemon (`monletd`), the
-> Unix-socket IPC it implies, the tray, the auth seam, and QR pairing are
-> still planned, not built. Anything not yet implemented is marked *(not
-> built)*. Do not read this as a description of the whole system working
-> end-to-end through a daemon — `first-light` bypasses `monletd` entirely,
-> on purpose, since the daemon doesn't exist yet.
+> **Status: M5, AI-verified only (2026-08-09), not yet run by the user
+> against real hardware.** `display/` (M4) and a working, live-verified
+> `capture/` (M4.5, Path A only — see below) both exist. `monletd`
+> (`daemon.py`/`daemon_cli.py`) and the Unix-socket IPC (`ipc.py`) now exist
+> too, but **`on` still creates the virtual monitor eagerly and
+> immediately** — the client-aware create-on-connect model this file used
+> to sketch for M6 needs a real client to design against and is NOT what M5
+> built. `monlet first-light` (M4.5) still exists unchanged, standalone,
+> bypassing `monletd` entirely, on purpose — kept as the simplest possible
+> path for hand-verification, now that a second, daemon-based path exists
+> alongside it. The tray, the auth seam, and QR pairing are still planned,
+> not built. Anything not yet implemented is marked *(not built)*.
 
 ---
 
@@ -202,9 +206,10 @@ found and re-verified.
 
 ---
 
-## Data flow: create-on-connect
+## Data flow: create-on-connect *(M6 target — NOT what M5 built)*
 
-The non-obvious part of the design. `on` does **not** create a virtual monitor.
+The non-obvious part of the design, and the eventual goal. **`on` does not
+create a virtual monitor until a client connects.**
 
 ```
 1.  monlet on
@@ -225,6 +230,16 @@ The non-obvious part of the design. `on` does **not** create a virtual monitor.
 **Why:** the aspect ratio is correct from the first frame instead of snapping
 after a resize, nothing is orphaned if you never connect, and it touches the
 display configuration as few times as possible — which is the whole safety story.
+
+**What M5 actually built instead, explicitly, as a documented scope
+decision (`docs/ROADMAP.md` M5):** `on` creates the virtual monitor
+EAGERLY, immediately on start, at `config.fallback_width`/`fallback_height`
+— by reusing `first_light.run()` (M4.5) almost unchanged behind
+`daemon.serve()`. There is no client-connection step, no device token, no
+timeout, because none of steps 2 and 4 above have anything real to hook
+into yet. This diagram describes where M6 is headed, not the current
+behaviour — read `daemon.py`'s own module docstring for what actually
+runs today.
 
 ---
 
