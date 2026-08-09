@@ -48,7 +48,9 @@ Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected �
 
 ## D3 — Cursor moved from "open risk" to scoped M6 task
 
-- **Date:** 2026-08-04 · **Status:** Root-caused, fix not yet implemented
+- **Date:** 2026-08-04 · **Status:** Root-caused, patch applied in M4.5 —
+  **BUT THE FIX DID NOT WORK. See the 2026-08-09 addendum below before
+  trusting anything else in this entry.**
 - **Decision:** Fix the invisible cursor by making vendored noVNC **not request
   cursor-shape pseudo-encoding**, so the server composites the cursor into the
   frames instead.
@@ -58,12 +60,15 @@ Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected �
   that composites the cursor into the framebuffer when shape is not requested.
 - **Verified:** with `gvnccapture` (which never negotiates cursor-shape), the
   cursor **is** present in captured frames and tracks the real mouse position.
-  So the server-side path is real.
-- **NOT verified:** that noVNC itself behaves identically once modified. That is
-  an M6 task.
+  So the server-side path is real — for `gvnccapture` specifically.
+- **NOT verified at the time this decision was written:** that noVNC itself
+  behaves identically once modified, rather than gtk-vnc's separate client
+  implementation. Flagged then as a low-risk M6 task. **It was not
+  low-risk — see below.**
 - **Tradeoff accepted:** loses the pointer-*shaped* cursor (I-beam, resize
   handles) in favour of a plain composited arrow. For a viewport-only tool that
   is arguably correct anyway — the client cannot act on those affordances.
+  **Moot until the cursor shows up at all.**
 - **Still open:** permanent change to vendored noVNC, or a runtime toggle?
   Decide when M6 starts.
 - **Correction on record:** an earlier `RESEARCH.md` claimed the fix was
@@ -71,6 +76,57 @@ Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected �
   wrong** — noVNC never requests cursor *position* at all. It sat in the docs
   until actually tested. See D14.
 - **Source:** `RESEARCH.md`, "Cursor — root cause and verified fix".
+
+### Addendum, 2026-08-09 — the fix does not work with real noVNC. Root cause still unknown.
+
+The user ran `monlet first-light` for real (tablet browser, not
+`gvnccapture`) and the cursor did not appear. This is the exact gap the
+original decision flagged and treated as low-risk: "doesn't prove noVNC's
+own connection-negotiation code path behaves identically." It was not
+low-risk. The patch itself is confirmed correctly applied — read
+`src/monlet/capture/novnc/core/rfb.js` directly, no
+`pseudoEncodingCursor`/`pseudoEncodingVMwareCursor` in the `encs.push(...)`
+list around line 2236-2266 — so the client genuinely never requests shape.
+The fix not working is not a patch-application bug.
+
+**Not yet diagnosed which of three causes this is:**
+
+1. **The server isn't compositing at all.** The `gvnccapture` proof was
+   against `krfb 26.04.3-1.1` in M1 (still the installed version, checked
+   2026-08-09) — if libvncserver's soft-cursor path needs something
+   `gvnccapture` provides that noVNC doesn't, the cursor may simply not be
+   in the pixels for any WebSocket client. Would mean this decision's core
+   premise is wrong, not just its untested assumption.
+2. **The server composites, but noVNC still ends up requesting shape (or
+   something equivalent) through a path other than the two deleted lines**
+   — e.g. a later `SetEncodings` call, or a different negotiation flag.
+3. **The cursor IS in the pixels and this is operator error, not a bug** —
+   the virtual monitor only shows a cursor when the mouse is physically
+   over it (it's a separate output to the side of the real one). Cheapest
+   thing to rule out first, costs nothing to check.
+
+**Diagnostic plan (unstarted, blocked on live access to a real desktop —
+see `.opencode/skills/display-safety/SKILL.md`, this cannot run from a
+test or without a snapshot first):**
+
+1. Rule out cause 3 for free: with `first-light` running and the tablet
+   connected, deliberately drag the mouse off the real screen's edge onto
+   the virtual monitor's screen space, watch the tablet. If the cursor
+   appears, there is no bug — just needs a note in the checklist about
+   where to look.
+2. If step 1 shows nothing: re-run M1's exact `gvnccapture` experiment
+   against a live `first-light` session — snapshot with `kscreen-doctor -o`
+   first, per the display-safety rule, two captures with the mouse parked
+   in different spots on the virtual screen. Cursor present in the PNG →
+   cause 2 (a noVNC negotiation problem — inspect the actual WebSocket
+   traffic for what encodings get sent). Cursor absent → cause 1 (the
+   server-side premise itself is wrong — this decision needs a much larger
+   rewrite, possibly investigating `PointerPos` or accepting no cursor is
+   achievable this way).
+3. Whatever the cause turns out to be, correct this entry and
+   `RESEARCH.md`'s "Cursor — root cause and verified fix" section in place
+   — both currently read more confidently than the evidence now supports,
+   which is exactly what D14 exists to catch.
 
 ## D4 — `--recover` scope reduced for the common case
 

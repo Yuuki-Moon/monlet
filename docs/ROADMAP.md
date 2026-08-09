@@ -25,11 +25,22 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **Current milestone:** M4.5 — First Light `[~]` **AI-verified end-to-end
-> against the real desktop; NOT yet verified from an actual tablet browser.**
-> That last check — open the printed URL on a phone or tablet, confirm the
-> cursor is visible, do the background-workspace test — is yours to do next.
-> **Last session:** 2026-08-09 — built the whole M4.5 chain in 7 commits:
+> **Current milestone:** M4.5 — First Light `[!]` **BLOCKED on a real bug:
+> the cursor does not appear on a real tablet browser.** The user ran
+> `monlet first-light` and connected from an actual tablet (not
+> `gvnccapture`, not a unit test) — no cursor. The D3 patch IS correctly
+> applied (verified directly in `rfb.js`), so this is not a patch bug. Root
+> cause is UNKNOWN — three candidate causes recorded in
+> `docs/DECISIONS.md` D3's 2026-08-09 addendum, with a diagnostic plan that
+> has NOT been run yet (needs live access to a real desktop, blocked on
+> that from the previous session). **Read the D3 addendum before touching
+> the cursor again** — do not re-guess at a fix; the addendum exists
+> specifically so the next session doesn't restart from zero. Cheapest
+> first step: rule out operator error (mouse needs to be physically over
+> the virtual monitor's screen space, not the real one, for the cursor to
+> appear at all) before assuming the fix itself is broken.
+> **Previous session summary (2026-08-09, building the chain):** built the
+> whole M4.5 chain in 7 commits:
 > the capture leak test (written before any capture code, per the working
 > agreement), vendored noVNC with the D3 cursor patch, `capture/assets.py`
 > (finds the vendored page, builds the client URL), `capture/web.py`
@@ -486,7 +497,7 @@ sub-problem. Ten live cycles left zero drift, so it does not.
 
 ---
 
-## M4.5 — FIRST LIGHT (the early-testing milestone) `[~]`
+## M4.5 — FIRST LIGHT (the early-testing milestone) `[!]`
 
 **Goal: see it actually work, as early as possible.** No daemon, no tray, no QR,
 no PIN, no polish. One foreground command that creates the monitor, serves a
@@ -506,10 +517,13 @@ page, and stops on Ctrl+C.
       tool timeout orphaned the real processes; `monlet --recover` cleaned
       them up correctly, display ended up byte-identical to baseline). See
       `docs/DECISIONS.md` D22.
-- [ ] **Cursor is visible on the virtual screen** — check this first, it's the
-      thing competitors get wrong. **Still open** — needs a real tablet
-      browser pointed at the printed URL; nothing server-side can confirm
-      this on its own.
+- [!] **Cursor is visible on the virtual screen** — check this first, it's the
+      thing competitors get wrong. **Confirmed broken, not just unchecked:**
+      user tested from a real tablet browser, no cursor appeared. The D3
+      patch is correctly applied (verified directly in `rfb.js`), so this
+      is not a patch bug — root cause unknown. See `docs/DECISIONS.md` D3's
+      2026-08-09 addendum for the three candidate causes and the
+      diagnostic plan before touching this again.
 - [ ] **Background-workspace test:** put a video on the virtual screen, switch
       your primary display to another workspace/activity, confirm the tablet
       still updates (a known 1-fps trap in similar tools)
@@ -803,6 +817,7 @@ Append one line per session. Newest at the bottom. Never rewrite history here.
 | 2026-08-05 | M4 | Built the display engine in three commits: `runner.spawn()`, the `display/` seam, then the KDE Wayland backend. 163 tests green (from 66), `make check` clean, every file under the 200-line cap. **Nothing has touched a real display — all 163 use `FakeRunner`, so they prove which commands WOULD run, not that KDE accepts them.** M4 is `[~]`, not `[x]`; `scripts/m4-verify.py` is the user's step. Three doc corrections made in place per D14, all because the files on disk were wrong: BRIEF §5.10 specified an eight-method interface, but `snapshot()`/`restore()` duplicate `state.py`, which `--recover` already depends on and which the user verified live twice — now six methods (D19). The leak rule as written was never compatible with M3, which shipped `state.py` and `recover.py` calling `kscreen-doctor` directly before the seam existed; narrowed to code-only (comments exempt) plus a literal two-file allowlist, because `--recover` runs on SSH shells where `XDG_CURRENT_DESKTOP` is unset exactly like `WAYLAND_DISPLAY` was in D18 (D20). **The most useful thing this session was finding two of my own tests were fake.** The test named 'snapshot is written before anything is spawned' asserted on `fake.calls` and `fake.spawns` — separate lists, so they cannot show relative order. I injected the exact bug it guards against (snapshot moved to after the spawn) and it passed. Added `FakeRunner.timeline`, one ordered log of every command, plus a check that the snapshot file is really on disk at spawn time; re-injected the bug and 3 of 4 tests now fail where 1 did. Same class of error in the SIGTERM test: it only checked the process died, but `terminate()` escalates to SIGKILL, so it died either way — it passed against an injected SIGINT bug, and also raced the shell's `trap` setup. It now asserts on which signal actually arrived. Two more tests were passing because queued failures sat behind unused successes and were never reached. **A test that cannot fail is worse than no test, and I wrote four of them.** The file-size guard blocked me five times and the privacy guard twice; the privacy guard's second catch was a false positive where the credential keyword was assigned a *function call* rather than a literal — I restructured the call to pass a dict instead, rather than weakening the plugin. Worth knowing: the regex matches that keyword followed by any identifier, so it will likely fire again in M6 when the real VNC credential code lands. Tightening it to ignore call expressions and bare identifiers is a small, safe change if it gets irritating — but leave it noisy rather than quiet if in doubt. Position management turned out to need no code at all: KDE already places the output at 1920,0 and remembers hand-set positions by UUID, so `create()` deliberately never calls `set_position()`. |
 | 2026-08-05 | M4 | **User ran the live verification and M4 passed on the first attempt.** `scripts/m4-verify.py --rounds 1`, then the full ten rounds: every cycle created `Virtual-monlet`, resized across three aspect ratios, moved it, destroyed it, and `kscreen-doctor -o` came back byte-identical to the baseline both times. No orphaned processes, no leftover custom modes. **I had explicitly predicted this would fail on first contact with real hardware** — I wrote 'expect it to find something, the way M3 found the WAYLAND_DISPLAY bug' into the roadmap. It didn't. Logging that the prediction was wrong rather than quietly enjoying the pass: my confidence about where bugs would appear was miscalibrated, and a future session should weight my predictions accordingly. **Three M4 items deliberately left `[~]` rather than ticked.** Every round succeeded, so the error paths ('already running', 'failed to start', 'output never registered') ran exactly zero times; the unsupported-environment branches (X11, GNOME, wlroots) never executed because this is a KDE Wayland machine; and a fast machine cannot distinguish correct polling from a fixed sleep that happened to be long enough. Ticking all fifteen would have looked tidier and been false. Recorded two genuinely new facts in RESEARCH.md — ten cycles leave zero drift (Block C/F only ever tested ONE teardown, and leaks show up on repetition), and the `Virtual-monlet` name is stable across repeated recreation. Added an explicit M6 first-commit item: extend the leak test to the capture strings BEFORE any capture code exists, because the KDE half of that rule arrived after `state.py` and `recover.py` had already shipped and had to be bent with an allowlist to fit (D20). A rule that arrives after the code it governs gets bent; this one can arrive first. M4 marked `[x]` — the user ran it, not me. |
 | 2026-08-09 | M4.5 | Built First Light in 7 commits: the capture leak test first (before any capture code, per the working agreement — this is the "arrive first" rule from the M4 log entry above, actually followed this time), vendored noVNC with the D3 cursor patch applied, `capture/assets.py`, `capture/web.py` (aiohttp), `capture/bridge.py` (`websockify`), then `first_light.py`/`first_light_cli.py` wiring it all to a real backend behind the new `monlet first-light` command. 209 tests passing (was 163), `make check` green throughout. **I then ran `monlet first-light` for real against the live desktop myself** (not the user — flagged clearly in this file as AI-verified, not user-verified, per the `[~]` marker) — snapshotted with `kscreen-doctor -o` first. Confirmed live: real `Virtual-monlet` output, web server serving the vendored page with correct MIME types, `websockify` listening and accepting WebSocket upgrades, the printed URL using the real LAN IP, and a clean SIGINT teardown leaving the display byte-identical to baseline. Separately, by accident, a backgrounded shell job got killed by a tool timeout mid-session, orphaning a real `krfb-virtualmonitor`/`websockify` pair — used `monlet --recover` to clean it up for real, which worked correctly and is a genuine unplanned exercise of `--recover` against exactly the failure mode this milestone could produce. **Found and fixed a real, pre-existing bug in the shared leak-test detector**, not introduced this session but exposed by it: `tokenize.STRING`/`NAME` alone cannot see inside an f-string on Python 3.12+, since PEP 701 tokenizes f-string text as `FSTRING_MIDDLE` instead — both `test_leak.py` and `test_leak_capture.py` were silently unable to catch a leak hidden in an f-string. Confirmed the bug with a throwaway leak file before fixing it, and reconfirmed the fix afterward; the throwaway file was deleted and never committed. `docs/ARCHITECTURE.md`'s `capture/` section was **wrong on disk** (planned a `base.py`/`registry.py` shape deliberately not built, since one implementation doesn't need an abstraction) and corrected in place. Two decisions recorded: D22 (aiohttp over `websockify --web`; D7's LAN exposure accepted as a known, warned-about gap for this milestone, real fix scoped to M6), D23 (the f-string leak-test bug). **M4.5 marked `[~]`, not `[x]`** — the code and server-side chain are done and AI-verified, but cursor visibility and the background-workspace test both need a real tablet browser, which is the user's step next. |
+| 2026-08-09 | M4.5 | **User tested from a real tablet browser: no cursor.** Re-confirmed the D3 patch is genuinely applied — read `src/monlet/capture/novnc/core/rfb.js` directly, the two `encs.push(...)` cursor-shape-request lines are absent, so this is not a patch-application bug. Root cause not found this session — three candidate causes recorded (server no longer composites at all; noVNC requests shape through some path other than the two deleted lines; or plain operator error, mouse not physically over the virtual monitor's screen space when tested). No live diagnostic was run — this needs a real desktop and a display snapshot first, per the working agreement, and that access wasn't available this session. Corrected `docs/DECISIONS.md` D3 in place with a dated addendum (not a silent rewrite) recording the failure and a concrete diagnostic plan for next time, and downgraded the ROADMAP cursor checklist item from `[ ]` to `[!]` since "confirmed broken" is a stronger claim than "not yet checked". Nothing else changed — no code touched this session, docs only. |
 ```
 
 ---
