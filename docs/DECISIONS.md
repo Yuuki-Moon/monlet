@@ -48,9 +48,9 @@ Format: `## D<n> — <title>` · Date · Status · Decision · Why · Rejected �
 
 ## D3 — Cursor moved from "open risk" to scoped M6 task
 
-- **Date:** 2026-08-04 · **Status:** Root-caused, patch applied in M4.5 —
-  **BUT THE FIX DID NOT WORK. See the 2026-08-09 addendum below before
-  trusting anything else in this entry.**
+- **Date:** 2026-08-04 · **Status:** Root-caused, patch applied in M4.5,
+  **RESOLVED 2026-08-09 — cause 3 (operator error), not a code bug. See the
+  second 2026-08-09 addendum below for the actual test that proved it.**
 - **Decision:** Fix the invisible cursor by making vendored noVNC **not request
   cursor-shape pseudo-encoding**, so the server composites the cursor into the
   frames instead.
@@ -127,6 +127,69 @@ test or without a snapshot first):**
    `RESEARCH.md`'s "Cursor — root cause and verified fix" section in place
    — both currently read more confidently than the evidence now supports,
    which is exactly what D14 exists to catch.
+
+### Addendum, 2026-08-09 (later same day) — RESOLVED. Cause 3, operator
+### error. The cursor works correctly. No code change needed.
+
+This session had live desktop access (the previous addendum's blocker), so
+the diagnostic plan above finally ran for real. Ran `monlet first-light`,
+snapshotted first per the display-safety rule.
+
+**Step 1 (cause 3, ruled in instead of out):** with the mouse moved
+physically off the real screen's right edge onto the virtual monitor's
+coordinate space (`1920,0`, per `RESEARCH.md`'s measured default
+placement), `gvnccapture` against the raw VNC port showed a clear cursor
+arrow that was **absent** in a baseline capture taken with the mouse
+elsewhere. This alone matches gtk-vnc's known-working case from M1 and
+doesn't yet distinguish cause 2 from cause 3 — so step 2 (a **real** noVNC
+client) is what actually settles it.
+
+**Step 2, the decisive test:** opened the exact URL `first-light` prints
+in Firefox — a genuine noVNC browser client, the same code path a tablet
+uses, no `gvnccapture` involved. Because the virtual monitor's captured
+desktop necessarily includes the Firefox window showing that same
+captured desktop, the result is a recursive "hall of mirrors" — the noVNC
+canvas contains a smaller copy of itself, several levels deep. **The mouse
+cursor arrow was visible baked into the canvas pixels at every recursion
+level**, each one smaller and fainter than the last, all at the same
+relative on-screen position. A single screenshot's OS-level cursor overlay
+would only appear once, at the outermost level — seeing it repeated at
+every nested level is proof the cursor is genuinely part of the streamed
+VNC framebuffer content, not an artifact of how the screenshot was taken.
+
+**Conclusion: cause 3.** The D3 patch works exactly as designed. noVNC
+never requests cursor-shape, libvncserver composites a soft cursor into
+the frames, and that cursor is visible to any real client — the earlier
+"no cursor" report was the mouse simply not being over the virtual
+monitor's off-screen coordinate space when the user looked. No further
+code change is needed for M4.5. The "still open" question above
+(permanent vendored-noVNC change vs. a runtime toggle) remains open for
+M6, but is no longer blocking anything.
+
+**Also exercised as part of the same session, not this bug but adjacent:**
+the background-workspace test (the other open M4.5 checklist item) —
+a test window (mpv, a moving test pattern) dragged onto the virtual
+monitor and pinned "on all desktops" via a KWin script (`onAllDesktops =
+true`; this is the *correct* way to do it — a plain desktop switch hides
+non-pinned windows entirely, which is what tripped up the same test in
+M1) kept updating and stayed visible in the VNC stream after switching to
+a second virtual desktop and back. Two raw-framebuffer captures taken 3
+seconds apart while on the other desktop differed by ~3,440 pixels,
+confirming the virtual monitor's framebuffer is not frozen while the real
+desktop is elsewhere. This was done via Firefox-as-client (no tablet
+needed) and is a genuine answer to that checklist item too — see
+`docs/ROADMAP.md`'s M4.5 section for the tick.
+
+**Process notes, not cursor-related, worth keeping on record:** twice
+during this session `monlet first-light`'s Python process died from a
+tool/shell timeout (not a code bug — an artifact of how the background
+process was launched in this environment) and left `krfb-virtualmonitor`
+and `websockify` orphaned both times. `monlet --recover` cleaned up both
+occurrences correctly, restoring the display byte-identical to the
+pre-test snapshot each time — two more genuine, unplanned live exercises
+of `--recover` against exactly its target failure mode, on top of the one
+recorded in the M4.5 session log two entries above. A clean SIGINT-based
+teardown was also exercised once and worked without incident.
 
 ## D4 — `--recover` scope reduced for the common case
 

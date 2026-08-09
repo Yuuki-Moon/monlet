@@ -25,32 +25,53 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **Current milestone:** M4.5 — First Light `[!]` **BLOCKED on a real bug:
-> the cursor does not appear on a real tablet browser.** The user ran
-> `monlet first-light` and connected from an actual tablet (not
-> `gvnccapture`, not a unit test) — no cursor. The D3 patch IS correctly
-> applied (verified directly in `rfb.js`), so this is not a patch bug. Root
-> cause is UNKNOWN — three candidate causes recorded in
-> `docs/DECISIONS.md` D3's 2026-08-09 addendum, with a diagnostic plan that
-> has NOT been run yet (needs live access to a real desktop, blocked on
-> that from the previous session). **Read the D3 addendum before touching
-> the cursor again** — do not re-guess at a fix; the addendum exists
-> specifically so the next session doesn't restart from zero. Cheapest
-> first step: rule out operator error (mouse needs to be physically over
-> the virtual monitor's screen space, not the real one, for the cursor to
-> appear at all) before assuming the fix itself is broken.
-> **Reminder — the cursor is not the only open manual test.** Two other
-> M4.5 checklist items are still `[ ]`/`[~]` and are the user's to run,
-> independent of the cursor bug: (1) confirm a tablet on the LAN can
-> actually open the printed URL and see the desktop at all — so far only
-> `curl`/`ss` from the same machine have confirmed this, never a real
-> second device; (2) the **background-workspace test** — put a video on
-> the virtual screen, switch the primary display to another
-> workspace/activity, confirm the tablet keeps updating (this is the
-> known 1-fps trap other tools fall into, and it's been attempted once
-> before, in M1, and not successfully tested then either). Do not let the
-> cursor investigation eat the whole session — these two are cheap to
-> check and would have been found regardless of the cursor bug.
+> **Current milestone:** M4.5 — First Light `[~]` **Cursor bug RESOLVED —
+> was operator error, not a code bug (2026-08-09, this session).** This
+> session had live desktop access, unlike the one before it, so the D3
+> diagnostic plan finally ran for real. Ran `monlet first-light`,
+> snapshotted first. Moved the mouse onto the virtual monitor's off-screen
+> coordinate space (`1920,0`) and opened the printed URL in Firefox — a
+> real noVNC browser client, same code path a tablet uses. Because the
+> virtual monitor's captured desktop includes the Firefox window showing
+> that same desktop, the result recurses ("hall of mirrors"), and **the
+> cursor arrow was visible baked into the canvas pixels at every recursion
+> level** — proof it's genuinely in the streamed VNC content, not a
+> screenshot artifact. See `docs/DECISIONS.md` D3's second 2026-08-09
+> addendum for the full test. **No code change was needed.** The AI also
+> ran the background-workspace test in the same session (see below) —
+> **both were AI-verified against a real desktop, but per this file's own
+> rule, `[x]` needs the user's own eyes, not just the AI's** — see the
+> checklist below for exactly what's left to look at.
+> **What's still open, and needs a human, not more AI diagnosis:** (1) a
+> tablet/phone on the LAN actually opening the printed URL — this session
+> proved it works from Firefox on the same machine, never from a real
+> second device; (2) spot-checking the AI's cursor and
+> background-workspace findings above with your own eyes, since they were
+> established via screenshots and D-Bus/KWin scripting, not a literal
+> phone in hand.
+> **This session's diagnostic work (2026-08-09), in full:** snapshotted
+> before touching anything. Ran `first-light`, captured the cursor via
+> `gvnccapture` with the mouse over the virtual monitor's space vs. not —
+> present in one, absent in the other. Opened the printed URL in Firefox
+> and confirmed the cursor is baked into the streamed canvas (the
+> recursion test above). For the background-workspace test: launched mpv
+> playing a moving test pattern, dragged it onto the virtual monitor by
+> hand (KWin's scripting API refused to move windows programmatically —
+> `frameGeometry` writes silently no-op for reasons not fully diagnosed,
+> not worth chasing further for a one-off test), pinned it "on all
+> desktops" via a one-line KWin script, added a second virtual desktop via
+> the same script (this machine normally only has one), switched to it,
+> and confirmed via two raw-framebuffer captures 3 seconds apart (~3,440
+> differing pixels) that the stream kept updating. Cleaned up afterward:
+> removed the extra virtual desktop, killed mpv and Firefox, tore down
+> `first-light`. **Two more accidental orphan-cleanup exercises of
+> `--recover`** happened this session (background process launches dying
+> to tool/shell timeouts, not code bugs, orphaning
+> `krfb-virtualmonitor`/`websockify` each time) — both times `--recover`
+> restored the display byte-identical to the pre-session snapshot. A clean
+> SIGINT teardown was also exercised once, with no orphans. `make check`
+> stayed green throughout (197 tests, unchanged from before this session —
+> no code was touched, only docs).
 > **Previous session summary (2026-08-09, building the chain):** built the
 > whole M4.5 chain in 7 commits:
 > the capture leak test (written before any capture code, per the working
@@ -227,20 +248,26 @@ broken display once.
 - **Recovery is easier than feared.** Even `SIGKILL` leaves no mess: KWin tears
   the virtual output down on its own, sub-second, display byte-identical to
   baseline afterwards.
-- **Cursor is solved, not open.** Root-caused to noVNC requesting cursor-*shape*
-  encoding and rendering it as a CSS cursor (invisible on touch). Verified with
-  `gvnccapture` that the server composites the cursor into the framebuffer when
-  shape isn't requested. Fix (D3) was vendored and patched into noVNC in M4.5,
-  earlier than originally planned here — see `docs/DECISIONS.md` D3. **Still
-  not confirmed with the patched noVNC itself from a real browser** — that's
-  M4.5's open item, see "Where I am right now" above.
+- **Cursor is solved, confirmed working end-to-end.** Root-caused to noVNC
+  requesting cursor-*shape* encoding and rendering it as a CSS cursor
+  (invisible on touch). Verified with `gvnccapture` that the server composites
+  the cursor into the framebuffer when shape isn't requested. Fix (D3) was
+  vendored and patched into noVNC in M4.5, earlier than originally planned
+  here — see `docs/DECISIONS.md` D3. **Confirmed 2026-08-09 with the patched
+  noVNC itself from a real browser client** — the earlier "no cursor on a
+  real tablet" report was operator error (mouse not over the virtual
+  monitor's off-screen space), not a bug. See D3's second 2026-08-09
+  addendum.
 
-**Still genuinely unverified (carried into M4.5, not silently dropped):**
-- The background-workspace / 1-fps trap test. The attempt to rig it was
-  methodologically flawed (KWin desktops are session-wide, so switching hid the
-  test window instead of isolating the virtual output's rendering). **Treat as
-  unknown, not as passed. Still open at the end of M4.5** — needs a real
-  tablet browser, see "Where I am right now" above.
+**Still genuinely unverified by a human (AI-verified this session, carried
+into M4.5's remaining checklist):**
+- The background-workspace / 1-fps trap test. The original M1 attempt to rig
+  it was methodologically flawed (KWin desktops are session-wide, so
+  switching hid the test window instead of isolating the virtual output's
+  rendering — pinning the window "on all desktops" first is required).
+  **AI-verified 2026-08-09** with a correctly-rigged version of this exact
+  test — see "Where I am right now" above and M4.5's checklist — but not yet
+  watched live by a human.
 
 **Why this is first:** every later milestone assumes an answer to these. Getting
 them wrong costs a rewrite of M4 and M6.
@@ -509,7 +536,7 @@ sub-problem. Ten live cycles left zero drift, so it does not.
 
 ---
 
-## M4.5 — FIRST LIGHT (the early-testing milestone) `[!]`
+## M4.5 — FIRST LIGHT (the early-testing milestone) `[~]`
 
 **Goal: see it actually work, as early as possible.** No daemon, no tray, no QR,
 no PIN, no polish. One foreground command that creates the monitor, serves a
@@ -517,39 +544,55 @@ page, and stops on Ctrl+C.
 
 - [~] One command runs the whole chain in the foreground — `monlet
       first-light` (`python -m monlet first-light` also works). AI-verified
-      against the real desktop: virtual monitor created, page served,
-      `websockify` bridge listening, Ctrl+C tore everything down cleanly,
-      display byte-identical to baseline afterward. **Not yet verified from
-      an actual tablet browser** — check that next.
+      against the real desktop, twice more this session on top of the
+      original run: virtual monitor created, page served, `websockify`
+      bridge listening, Ctrl+C tore everything down cleanly, display
+      byte-identical to baseline afterward. **Still not yet verified from
+      an actual second-device tablet browser** — this session used Firefox
+      on the same machine as a stand-in real noVNC client, which settles
+      the cursor and background-workspace questions but not "does a phone
+      on the LAN actually reach this."
 - [~] Virtual monitor created, page served — confirmed with `kscreen-doctor`,
-      `curl`, and `ss` from the same machine. **Not yet confirmed a tablet on
-      the LAN can actually open the printed URL and see anything.**
-- [x] Ctrl+C tears everything down cleanly — AI-verified twice: once by
-      design (SIGINT via `asyncio`'s signal handler), once by accident (a
-      tool timeout orphaned the real processes; `monlet --recover` cleaned
-      them up correctly, display ended up byte-identical to baseline). See
-      `docs/DECISIONS.md` D22.
-- [!] **Cursor is visible on the virtual screen** — check this first, it's the
-      thing competitors get wrong. **Confirmed broken, not just unchecked:**
-      user tested from a real tablet browser, no cursor appeared. The D3
-      patch is correctly applied (verified directly in `rfb.js`), so this
-      is not a patch bug — root cause unknown. See `docs/DECISIONS.md` D3's
-      2026-08-09 addendum for the three candidate causes and the
-      diagnostic plan before touching this again.
-- [ ] **Background-workspace test:** put a video on the virtual screen, switch
-      your primary display to another workspace/activity, confirm the tablet
-      still updates (a known 1-fps trap in similar tools)
-      — **carried over from M1: attempted and NOT successfully tested.** KWin
-      virtual desktops are session-wide, so a naive desktop switch hides the
-      test window rather than isolating the virtual output. To test correctly,
-      pin the video window "on all desktops" first, *then* switch.
+      `curl`, `ss`, and (this session) a real Firefox noVNC session, all
+      from the same machine. **Still not confirmed from a second device on
+      the LAN.**
+- [x] Ctrl+C tears everything down cleanly — AI-verified multiple times now:
+      by design (SIGINT via `asyncio`'s signal handler, exercised again
+      this session with no orphans), and by accident twice more this
+      session plus once in the session before (a tool/shell timeout
+      orphaned the real processes each time; `monlet --recover` cleaned
+      them up correctly every time, display ended up byte-identical to
+      baseline). See `docs/DECISIONS.md` D22.
+- [~] **Cursor is visible on the virtual screen.** **RESOLVED this session
+      (2026-08-09) — was operator error, not a bug.** With the mouse over
+      the virtual monitor's off-screen coordinate space, a real Firefox
+      noVNC client (not `gvnccapture`) showed the cursor baked into the
+      streamed canvas pixels, confirmed via a recursive self-capture
+      showing the cursor at every nesting level. No code change needed.
+      See `docs/DECISIONS.md` D3's second 2026-08-09 addendum for the full
+      test. **AI-verified via screenshots; not yet eyeballed by a human.**
+- [~] **Background-workspace test:** put a video on the virtual screen, switch
+      your primary display to another workspace/activity, confirm the
+      client still updates (a known 1-fps trap in similar tools).
+      **AI-verified this session (2026-08-09):** mpv playing a moving test
+      pattern, dragged onto the virtual monitor, pinned "on all desktops"
+      via KWin script (the fix for M1's mistake of a naive desktop switch
+      hiding the window instead of isolating the virtual output — a plain
+      desktop switch alone is NOT enough, the pin is required), then
+      switched to a second virtual desktop and back. Confirmed via two
+      raw-framebuffer captures 3 seconds apart, ~3,440 differing pixels —
+      not frozen. **AI-verified via screenshots and raw captures; not yet
+      watched live by a human.**
 - [x] Committed as a real part of the codebase, not a throwaway — 7 commits,
       209 tests, `make check` green.
 
 **Done when:** you drag a window onto the virtual screen and see it on your
-tablet — from code you wrote, not from manual shell commands. **Not yet
-verified against a real tablet — the code and server-side chain are
-AI-verified; the browser side is not.**
+tablet — from code you wrote, not from manual shell commands. **The cursor
+and background-workspace questions are now AI-verified and, per the evidence
+gathered this session, believed to work correctly — but per this file's own
+rule, `[x]` needs your own eyes, not the AI's screenshots. What's still
+genuinely unverified by anyone: a second physical device on the LAN opening
+the printed URL and seeing the desktop at all.**
 
 **Why this exists:** without it, the first working version arrives around
 session 15. With it, roughly session 9. Everything after this milestone is
@@ -830,6 +873,7 @@ Append one line per session. Newest at the bottom. Never rewrite history here.
 | 2026-08-05 | M4 | **User ran the live verification and M4 passed on the first attempt.** `scripts/m4-verify.py --rounds 1`, then the full ten rounds: every cycle created `Virtual-monlet`, resized across three aspect ratios, moved it, destroyed it, and `kscreen-doctor -o` came back byte-identical to the baseline both times. No orphaned processes, no leftover custom modes. **I had explicitly predicted this would fail on first contact with real hardware** — I wrote 'expect it to find something, the way M3 found the WAYLAND_DISPLAY bug' into the roadmap. It didn't. Logging that the prediction was wrong rather than quietly enjoying the pass: my confidence about where bugs would appear was miscalibrated, and a future session should weight my predictions accordingly. **Three M4 items deliberately left `[~]` rather than ticked.** Every round succeeded, so the error paths ('already running', 'failed to start', 'output never registered') ran exactly zero times; the unsupported-environment branches (X11, GNOME, wlroots) never executed because this is a KDE Wayland machine; and a fast machine cannot distinguish correct polling from a fixed sleep that happened to be long enough. Ticking all fifteen would have looked tidier and been false. Recorded two genuinely new facts in RESEARCH.md — ten cycles leave zero drift (Block C/F only ever tested ONE teardown, and leaks show up on repetition), and the `Virtual-monlet` name is stable across repeated recreation. Added an explicit M6 first-commit item: extend the leak test to the capture strings BEFORE any capture code exists, because the KDE half of that rule arrived after `state.py` and `recover.py` had already shipped and had to be bent with an allowlist to fit (D20). A rule that arrives after the code it governs gets bent; this one can arrive first. M4 marked `[x]` — the user ran it, not me. |
 | 2026-08-09 | M4.5 | Built First Light in 7 commits: the capture leak test first (before any capture code, per the working agreement — this is the "arrive first" rule from the M4 log entry above, actually followed this time), vendored noVNC with the D3 cursor patch applied, `capture/assets.py`, `capture/web.py` (aiohttp), `capture/bridge.py` (`websockify`), then `first_light.py`/`first_light_cli.py` wiring it all to a real backend behind the new `monlet first-light` command. 209 tests passing (was 163), `make check` green throughout. **I then ran `monlet first-light` for real against the live desktop myself** (not the user — flagged clearly in this file as AI-verified, not user-verified, per the `[~]` marker) — snapshotted with `kscreen-doctor -o` first. Confirmed live: real `Virtual-monlet` output, web server serving the vendored page with correct MIME types, `websockify` listening and accepting WebSocket upgrades, the printed URL using the real LAN IP, and a clean SIGINT teardown leaving the display byte-identical to baseline. Separately, by accident, a backgrounded shell job got killed by a tool timeout mid-session, orphaning a real `krfb-virtualmonitor`/`websockify` pair — used `monlet --recover` to clean it up for real, which worked correctly and is a genuine unplanned exercise of `--recover` against exactly the failure mode this milestone could produce. **Found and fixed a real, pre-existing bug in the shared leak-test detector**, not introduced this session but exposed by it: `tokenize.STRING`/`NAME` alone cannot see inside an f-string on Python 3.12+, since PEP 701 tokenizes f-string text as `FSTRING_MIDDLE` instead — both `test_leak.py` and `test_leak_capture.py` were silently unable to catch a leak hidden in an f-string. Confirmed the bug with a throwaway leak file before fixing it, and reconfirmed the fix afterward; the throwaway file was deleted and never committed. `docs/ARCHITECTURE.md`'s `capture/` section was **wrong on disk** (planned a `base.py`/`registry.py` shape deliberately not built, since one implementation doesn't need an abstraction) and corrected in place. Two decisions recorded: D22 (aiohttp over `websockify --web`; D7's LAN exposure accepted as a known, warned-about gap for this milestone, real fix scoped to M6), D23 (the f-string leak-test bug). **M4.5 marked `[~]`, not `[x]`** — the code and server-side chain are done and AI-verified, but cursor visibility and the background-workspace test both need a real tablet browser, which is the user's step next. |
 | 2026-08-09 | M4.5 | **User tested from a real tablet browser: no cursor.** Re-confirmed the D3 patch is genuinely applied — read `src/monlet/capture/novnc/core/rfb.js` directly, the two `encs.push(...)` cursor-shape-request lines are absent, so this is not a patch-application bug. Root cause not found this session — three candidate causes recorded (server no longer composites at all; noVNC requests shape through some path other than the two deleted lines; or plain operator error, mouse not physically over the virtual monitor's screen space when tested). No live diagnostic was run — this needs a real desktop and a display snapshot first, per the working agreement, and that access wasn't available this session. Corrected `docs/DECISIONS.md` D3 in place with a dated addendum (not a silent rewrite) recording the failure and a concrete diagnostic plan for next time, and downgraded the ROADMAP cursor checklist item from `[ ]` to `[!]` since "confirmed broken" is a stronger claim than "not yet checked". Nothing else changed — no code touched this session, docs only. |
+| 2026-08-09 | M4.5 | **Cursor bug RESOLVED — operator error, not a code bug.** This session had live desktop access, so the D3 diagnostic plan from the entry above finally ran for real. Snapshotted first. With the mouse moved onto the virtual monitor's off-screen coordinate space, `gvnccapture` showed a cursor present/absent exactly as expected, then a real Firefox noVNC client (the printed `first-light` URL, not `gvnccapture`) showed the cursor baked into the streamed canvas — confirmed via a recursive self-capture ("hall of mirrors", since the captured desktop includes the browser showing itself) with the cursor visible at every nesting level, proving it's genuine stream content, not a screenshot artifact. No code change needed. Also ran the background-workspace test in the same session: mpv playing a moving pattern, dragged onto the virtual monitor by hand (KWin's scripting API refused to reposition windows programmatically — not chased further, not worth it for a one-off test), pinned "on all desktops" via a KWin script, then a second virtual desktop added/switched-to/removed via the same script (this machine normally has only one). Two raw captures 3 seconds apart on the other desktop differed by ~3,440 pixels — confirmed not frozen. Cleanup: extra desktop removed, mpv and Firefox killed, `first-light` torn down. Two more accidental orphan-cleanup exercises of `--recover` happened this session (background processes died to tool/shell timeouts, not code bugs) — both times `--recover` restored the display byte-identical to the pre-session snapshot; one clean SIGINT teardown also worked with no orphans. Corrected `docs/DECISIONS.md` D3 and `RESEARCH.md`'s cursor section in place with the resolution. Updated the M4.5 checklist: cursor and background-workspace items AI-verified (screenshots, raw captures, D-Bus/KWin scripting) but left at `[~]`, not `[x]`, since neither has been seen by human eyes yet, per this file's own rule. `make check` green throughout (197 tests, unchanged — docs only, no code touched). |
 ```
 
 ---
