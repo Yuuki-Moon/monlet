@@ -53,6 +53,22 @@ class TestFullRecovery:
         assert any("pkill" in c and "krfb-virtualmonitor" in c for c in joined)
         assert any("pkill" in c and "websockify" in c for c in joined)
 
+    def test_kills_a_stray_orphaned_daemon_too(self):
+        # Found live (2026-08-09, M5 verification): --recover force-killing
+        # krfb-virtualmonitor out from under a running daemon orphans the
+        # daemon itself -- it keeps holding the socket and reporting
+        # "running" for a screen that no longer exists. The daemon process
+        # (`python -m monlet _run-daemon`) is not display-mutating and was
+        # never in STRAY_PROCESS_PATTERNS, so this genuinely wasn't cleaned
+        # up before this test existed.
+        state.write(a_snapshot())
+        fake = FakeRunner()
+
+        recover.run_recovery(fake)
+
+        joined = joined_calls(fake)
+        assert any("pkill" in c and "_run-daemon" in c for c in joined)
+
     def test_restores_mode_and_position_of_real_outputs_only(self):
         state.write(a_snapshot())
         fake = FakeRunner()

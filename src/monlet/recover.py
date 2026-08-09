@@ -32,9 +32,19 @@ from .runner import Runner
 KILL_SIGNAL = "-KILL"
 
 # Process-name patterns for stray processes not tied to a recorded PID.
-# Matches BRIEF §5.3's "our naming convention" — these are the only two
-# external programs this project ever spawns that could be left running.
-STRAY_PROCESS_PATTERNS = ["krfb-virtualmonitor", "websockify"]
+# Matches BRIEF §5.3's "our naming convention".
+#
+# "_run-daemon" was added 2026-08-09, found live during M5 verification:
+# killing krfb-virtualmonitor (step 2, below) out from under a running
+# daemon orphans the daemon ITSELF -- it is not display-mutating, so it was
+# never a recorded PID (state.py only records the backend's process), and
+# without this pattern it kept holding the socket and reporting "running"
+# for a screen --recover had just removed. Matches the hidden `_run-daemon`
+# subcommand's own argv (`python -m monlet _run-daemon`, see daemon_cli.py
+# and cli.py), not a display tool -- so this list is no longer purely
+# display-mutating processes, just "everything this project can leave
+# orphaned that --recover is responsible for cleaning up".
+STRAY_PROCESS_PATTERNS = ["krfb-virtualmonitor", "websockify", "_run-daemon"]
 
 
 def _kill_recorded_pids(runner: Runner, pids: list[int], report: list[str]) -> None:
