@@ -18,7 +18,7 @@ from __future__ import annotations
 import sys
 import time
 
-from . import ipc, paths
+from . import ipc, paths, qr
 from .runner import Runner
 
 # How long cmd_on()/cmd_toggle() wait for the freshly-spawned daemon to
@@ -84,6 +84,9 @@ def cmd_on(
         return 1
 
     print(f"Open this on your tablet: {data['url']}")
+    # Pulled forward from M7 (D26), same reasoning as first_light.py's copy
+    # of this line -- no PIN yet, so this only saves typing the URL.
+    print(qr.render(data["url"]))
     return 0
 
 

@@ -764,3 +764,37 @@ teardown was also exercised once and worked without incident.
 - **Source:** live testing this session — real `krfb-virtualmonitor`,
   `websockify`, and daemon processes, real `--recover`, real
   `kscreen-doctor -o -j` diffs against a pre-test snapshot. Not simulated.
+
+## D26 — ASCII QR code pulled forward from M7 into M6
+
+- **Date:** 2026-08-09 · **Status:** Settled, implemented, **not yet
+  user-verified against a real tablet**
+- **Decision:** `monlet on` and `first-light` both print an ASCII QR code
+  of the plain connection URL, using `segno` (already a pinned dependency,
+  `pyproject.toml`, chosen in D11). New module: `src/monlet/qr.py`, one
+  function, `render(url) -> str`.
+- **Why pulled forward:** the user asked directly — typing a LAN URL on a
+  tablet's on-screen keyboard every session was annoying enough to fix
+  immediately, rather than wait for M7's terminal-UX milestone where QR
+  rendering was originally scoped. Same shape as D24 pulling the firewall
+  hint forward from M7 into M4.5 for the same kind of reason: a real
+  annoyance found (or in this case, named) during actual use outweighs
+  strict milestone ordering.
+- **Deliberately NOT done here:** the QR code does **not** embed a PIN or
+  device token (`docs/BRIEF.md` §5.6) — that auth seam does not exist yet.
+  It encodes exactly the same plain URL the tool already prints as text, so
+  scanning it saves typing and nothing else; it grants no more access than
+  the URL already did, and the security posture (D7, D8) is unchanged.
+  M7's remaining QR-related item — the PIN embedded as a token in the
+  QR-encoded URL — stays blocked on that future auth-seam session.
+- **`compact=True`:** halves the code's rendered height (two QR module rows
+  packed into one line of half-block glyphs) so a normal terminal window
+  shows the whole code without scrolling.
+- **Test-first:** `tests/test_qr.py` written before `qr.py` existed,
+  confirmed it would fail (`ModuleNotFoundError`), then implemented.
+  `make check` green afterward, 226 tests (was 223).
+- **Source:** direct user request this session, not a live tablet scan yet
+  — the rendered output was checked by eye in a terminal
+  (`.venv/bin/python -c "from monlet import qr; print(qr.render(...))"`),
+  not against a real phone camera. Flagged as unverified rather than
+  assumed to work.

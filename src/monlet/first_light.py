@@ -38,6 +38,7 @@ import asyncio
 import secrets
 import socket
 
+from . import qr
 from .capture import assets
 from .capture import web as web_module
 from .display.base import DisplayBackend
@@ -181,6 +182,10 @@ async def run(
             password=CHANGEME_password,
         )
         print(f"Open this on your tablet: {url}")
+        # Pulled forward from M7 (D26) -- typing this URL on a tablet's
+        # on-screen keyboard is annoying enough it wasn't worth waiting.
+        # No PIN yet (that seam doesn't exist), so this only saves typing.
+        print(qr.render(url))
         print(firewall_hint(web_port=server.port))
         print("Press Ctrl+C to stop.")
 

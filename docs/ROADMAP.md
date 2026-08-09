@@ -26,11 +26,26 @@ If it hasn't been run and checked by a human, it's `[~]`.
 ## Where I am right now
 
 > **M5 — Daemon, IPC, CLI is DONE `[x]`, user-verified over SSH (2026-08-09).**
-> `make check` is green at 223 tests.
+> **M6 is now IN PROGRESS `[~]`.** Two small pieces landed this session,
+> `make check` green at 226 tests (was 223), **neither user-verified against
+> a real tablet yet:**
 >
-> **Next up: M6 — Streaming + client page.** Plan mode first, per the working
-> agreement. Its checklist is below and is the only milestone you should be
-> reading in detail.
+> 1. **ASCII QR code** (D26) — `monlet on` and `first-light` both print one
+>    alongside the plain URL, using `segno`. Encodes the plain URL only, no
+>    PIN — that seam doesn't exist yet.
+> 2. **M6's capture-backend-structure checklist line corrected** (`[-]`, D14)
+>    — skipped on purpose, not forgotten. Still only one capture
+>    implementation exists; building `base.py`/`registry.py` now would be an
+>    abstraction with no second case, which `docs/BRIEF.md` §5.11 rule 3 and
+>    D16 both forbid.
+>
+> **Next up, still M6:** the PIN + device-token auth seam — new module,
+> genuinely new ground, needs its own plan-mode session before touching any
+> code. It unblocks the real `forget` command and the remembered-device
+> requirement (`docs/BRIEF.md` §5.6). After that: create-on-connect, the
+> client-side JS (reconnect, wake lock, fullscreen, screen-size reporting),
+> and the VNC-port security lockdown (D7) are all still open, unticked, in
+> the checklist below.
 
 **The four things M6 needs to know from M5** — everything else about M5 is in
 `docs/archive/HISTORY.md`:
@@ -258,7 +273,12 @@ Only tick these boxes after *you* have seen each result.
       item directly below, plus where PIN/device-token auth plugs in as its
       own seam (`docs/BRIEF.md` §5.6) — that's genuinely new ground and
       needs its own plan-mode session, not something to scope further here.
-- [ ] Capture backend structure: `capture/base.py`, `registry.py`, chosen path
+- [-] **Capture backend structure (`capture/base.py`, `registry.py`):
+      correction, 2026-08-09 (D14).** Skipped on purpose, not forgotten.
+      D2 rejected Path B; there is still exactly one capture implementation
+      (Path A). `docs/BRIEF.md` §5.11 rule 3 and D16 both say a seam with no
+      real second case is worse than no seam. `capture/` stays concrete
+      until a second backend is a real requirement, not a hypothetical.
 - [ ] **SECURITY — lock down the raw VNC port.** `krfb-virtualmonitor` has no
       bind-address option and listens on `0.0.0.0`, so the VNC port is exposed
       to the whole LAN behind only an 8-char-capped VNC password — bypassing the
@@ -291,7 +311,10 @@ the M7 checklist properly when M7 is actually planned.
 
 **Goal:** it's pleasant to use from a terminal.
 
-- [ ] ASCII QR code rendering
+- [~] **ASCII QR code rendering — pulled forward into M6, 2026-08-09
+      (D26), not user-verified against a real tablet yet.** `src/monlet/qr.py`,
+      wired into both `monlet on` and `first-light`. Encodes the plain URL
+      only — no PIN yet, see the line below.
 - [ ] 4-digit PIN, shown alongside; embedded in the QR URL as a token
 - [ ] PIN check in its own swappable module
 - [ ] Fallback URL printed
