@@ -5,9 +5,10 @@ socket, prints the reply, and exits. It must never do real work itself, and it
 must never import Qt: `--recover` has to work over SSH with no graphical
 session.
 
-TODO(M5): wire the real commands (on/off/status/forget/config) up to the
-daemon -- they are stubs for now. `--recover` (M3) and `first-light` (M4.5)
-are both real already; neither talks to a daemon, on purpose.
+on/off/status/forget/toggle are real (M5) -- the actual spawn-poll-print
+logic lives in cli_commands.py, split out to keep this file thin and short.
+`config` is still a stub (M7, the wizard). `--recover` (M3) and `first-light`
+(M4.5) are both real already; neither talks to a daemon, on purpose.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__
+from . import __version__, cli_commands
 from . import recover as recover_module
 from .runner import Runner
 
@@ -52,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
-    subparsers.add_parser("on", help="start, print the QR and PIN, then detach")
+    subparsers.add_parser("on", help="start, print the URL, then detach")
     subparsers.add_parser("off", help="stop and tear down the virtual screen")
     subparsers.add_parser("status", help="report state (read-only, changes nothing)")
     subparsers.add_parser(
@@ -66,6 +67,10 @@ def build_parser() -> argparse.ArgumentParser:
             "serves the page, prints a URL, tears down on Ctrl+C."
         ),
     )
+    # Hidden -- no help text, not listed by --help. This is what `on` spawns
+    # in the background (cli_commands.py); a person should run `monlet on`,
+    # never this directly. See daemon_cli.py's module docstring.
+    subparsers.add_parser("_run-daemon")
 
     return parser
 
@@ -88,16 +93,34 @@ def main(argv: list[str] | None = None, *, runner: Runner | None = None) -> int:
             print(line)
         return EXIT_OK
 
+    actual_runner = runner or Runner()
+
     if args.command is None:
-        print("monlet toggle is not implemented yet (M5).", file=sys.stderr)
-        return EXIT_NOT_IMPLEMENTED
+        return cli_commands.cmd_toggle(actual_runner)
+
+    if args.command == "on":
+        return cli_commands.cmd_on(actual_runner)
+
+    if args.command == "off":
+        return cli_commands.cmd_off()
+
+    if args.command == "status":
+        return cli_commands.cmd_status()
+
+    if args.command == "forget":
+        return cli_commands.cmd_forget()
 
     if args.command == "first-light":
         from . import first_light_cli
 
         return first_light_cli.cmd_first_light()
 
-    print(f"monlet {args.command} is not implemented yet (M5).", file=sys.stderr)
+    if args.command == "_run-daemon":
+        from . import daemon_cli
+
+        return daemon_cli.main()
+
+    print(f"monlet {args.command} is not implemented yet (M7).", file=sys.stderr)
     return EXIT_NOT_IMPLEMENTED
 
 

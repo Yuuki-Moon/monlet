@@ -37,13 +37,16 @@ def test_cli_with_no_arguments_means_toggle():
 
 
 def test_unimplemented_commands_exit_nonzero(capsys):
-    # Stubs must fail honestly rather than pretending to have worked.
-    assert cli.main(["status"]) != 0
+    # config is still a stub (M7, the wizard) -- on/off/status/forget/toggle
+    # are real now (M5), so this checks the one command that genuinely
+    # isn't built yet. Stubs must fail honestly rather than pretending to
+    # have worked.
+    assert cli.main(["config"]) != 0
     assert "not implemented" in capsys.readouterr().err
 
 
 def test_first_light_dispatches_to_the_real_command_not_the_stub(capsys, monkeypatch):
-    # first-light is real (M4.5), unlike "status" above -- this proves
+    # first-light is real (M4.5), unlike "config" above -- this proves
     # cli.main() actually reaches first_light_cli.cmd_first_light() instead
     # of falling through to the generic "not implemented" stub message.
     # Cleared XDG_CURRENT_DESKTOP/XDG_SESSION_TYPE so registry.detect_
@@ -63,8 +66,8 @@ def test_first_light_dispatches_to_the_real_command_not_the_stub(capsys, monkeyp
 def test_recover_flag_runs_recovery_and_prints_the_report(
     capsys, tmp_path, monkeypatch
 ):
-    # --recover is real (M3), unlike the other commands above, which stay
-    # stubs until M5's daemon exists. An injectable runner keeps this test
+    # --recover shares no code path with the daemon on purpose -- it must
+    # work even if monletd is dead. An injectable runner keeps this test
     # off the real display, per .opencode/skills/display-safety/SKILL.md.
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
