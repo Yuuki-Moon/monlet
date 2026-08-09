@@ -69,3 +69,14 @@ def snapshot_file() -> Path:
 def durable_snapshot_file() -> Path:
     """The backup copy of the snapshot: ~/.local/state/monlet/state.json"""
     return state_dir() / "state.json"
+
+
+def device_token_file() -> Path:
+    """The remembered device's auth token: ~/.local/state/monlet/device_token.json
+
+    Lives in state_dir() (survives a reboot), deliberately separate from
+    snapshot_file() -- that file must stay readable and rewritable during a
+    broken-display emergency, and mixing auth state into it is asking for
+    trouble. See docs/BRIEF.md §5.6 and snapshot_file()'s own docstring.
+    """
+    return state_dir() / "device_token.json"

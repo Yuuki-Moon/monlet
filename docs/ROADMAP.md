@@ -26,9 +26,9 @@ If it hasn't been run and checked by a human, it's `[~]`.
 ## Where I am right now
 
 > **M5 — Daemon, IPC, CLI is DONE `[x]`, user-verified over SSH (2026-08-09).**
-> **M6 is now IN PROGRESS `[~]`.** Two small pieces landed this session,
-> `make check` green at 226 tests (was 223), **neither user-verified against
-> a real tablet yet:**
+> **M6 is now IN PROGRESS `[~]`.** Three pieces have landed across this
+> milestone so far, `make check` green at 241 tests (was 226), **none
+> user-verified against a real tablet yet:**
 >
 > 1. **ASCII QR code** (D26) — `monlet on` and `first-light` both print one
 >    alongside the plain URL, using `segno`. Encodes the plain URL only, no
@@ -38,14 +38,23 @@ If it hasn't been run and checked by a human, it's `[~]`.
 >    implementation exists; building `base.py`/`registry.py` now would be an
 >    abstraction with no second case, which `docs/BRIEF.md` §5.11 rule 3 and
 >    D16 both forbid.
+> 3. **`src/monlet/auth.py`** (new module, `docs/BRIEF.md` §5.6) — the PIN +
+>    device-token primitives, in one small seam as required: `generate_pin`,
+>    `generate_token`, `store_token`/`load_token`/`clear_token` (durable,
+>    `paths.device_token_file()`, deliberately not the snapshot file — see
+>    D8/D19), and constant-time `check_pin`/`check_token`. 15 new tests,
+>    written first and shown failing before the module existed. **Deliberately
+>    NOT wired to anything yet** — `daemon.py`'s `forget` is still the old
+>    stub, and `capture/web.py` still knows nothing about cookies or PIN
+>    prompts. Both are separate follow-up work, kept out of this response on
+>    purpose ("one module per response").
 >
-> **Next up, still M6:** the PIN + device-token auth seam — new module,
-> genuinely new ground, needs its own plan-mode session before touching any
-> code. It unblocks the real `forget` command and the remembered-device
-> requirement (`docs/BRIEF.md` §5.6). After that: create-on-connect, the
-> client-side JS (reconnect, wake lock, fullscreen, screen-size reporting),
-> and the VNC-port security lockdown (D7) are all still open, unticked, in
-> the checklist below.
+> **Next up, still M6:** wire `auth.py` into the real HTTP path — PIN prompt
+> and cookie handling in `capture/web.py`, PIN display in the terminal
+> alongside the QR code, and flipping `daemon.py`'s `forget` stub over to
+> `auth.clear_token()`. After that: create-on-connect, the client-side JS
+> (reconnect, wake lock, fullscreen, screen-size reporting), and the VNC-port
+> security lockdown (D7) are all still open, unticked, in the checklist below.
 
 **The four things M6 needs to know from M5** — everything else about M5 is in
 `docs/archive/HISTORY.md`:
