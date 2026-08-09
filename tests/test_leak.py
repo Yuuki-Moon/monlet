@@ -21,21 +21,21 @@ and is verified working, and quietly ignoring that would be worse:
 
 Plus a two-file allowlist for the --recover path — see ALLOWED_OUTSIDE_DISPLAY
 below for exactly why. See D20.
+
+The detector itself (code_without_comments, find_leaks) lives in conftest.py,
+shared with test_leak_capture.py — same idea, different seam. See that file's
+"Leak-test machinery" section for how it works.
 """
 
 from __future__ import annotations
 
-import io
-import tokenize
-from pathlib import Path
+from conftest import SRC, find_leaks, python_files_outside
 
 # The strings that must not escape the KDE backend.
 KDE_STRINGS = ["kscreen-doctor", "krfb-virtualmonitor", "kwin", "plasma"]
 
 # The product's own name. Describing what monlet is for is not coupling.
 PRODUCT_TAGLINE = "kde plasma"
-
-SRC = Path(__file__).parent.parent / "src" / "monlet"
 
 # Files allowed to name KDE tools despite living outside display/.
 #
@@ -55,59 +55,12 @@ SRC = Path(__file__).parent.parent / "src" / "monlet"
 ALLOWED_OUTSIDE_DISPLAY = {"state.py", "recover.py"}
 
 
-def code_without_comments(path: Path) -> str:
-    """Return the file's code with comments and docstrings removed.
-
-    Uses Python's own tokenizer rather than guessing with regexes, so it
-    cannot be fooled by a `#` inside a string or a quote inside a comment.
-
-    A STRING token at the start of a logical line is a docstring (nothing
-    uses its value), so it is dropped. A string used as a real value — like
-    the command list `["kscreen-doctor", "-j"]` — never sits there, so it
-    survives and is still checked. That is the distinction this test cares
-    about: prose versus code.
-    """
-    kept: list[str] = []
-    at_line_start = True
-
-    for token in tokenize.generate_tokens(io.StringIO(path.read_text()).readline):
-        if token.type == tokenize.COMMENT:
-            continue
-        if token.type == tokenize.STRING and at_line_start:
-            continue  # a docstring: its value is never used
-        if token.type == tokenize.STRING:
-            kept.append(token.string)
-        elif token.type == tokenize.NAME:
-            kept.append(token.string)
-
-        if token.type in (tokenize.NEWLINE, tokenize.NL, tokenize.INDENT):
-            at_line_start = True
-        elif token.type not in (tokenize.COMMENT, tokenize.DEDENT):
-            at_line_start = False
-
-    return "\n".join(kept).lower()
-
-
-def find_leaks(path: Path) -> list[str]:
-    """Names of KDE strings genuinely used in `path`'s code."""
-    code = code_without_comments(path).replace(PRODUCT_TAGLINE, "")
-    return [needle for needle in KDE_STRINGS if needle in code]
-
-
-def python_files_outside_display() -> list[Path]:
-    return [
-        p
-        for p in SRC.rglob("*.py")
-        if "display" not in p.parts and "__pycache__" not in p.parts
-    ]
-
-
 def test_no_kde_strings_leak_outside_the_display_backend():
     leaks = []
-    for path in python_files_outside_display():
+    for path in python_files_outside("display"):
         if path.name in ALLOWED_OUTSIDE_DISPLAY:
             continue
-        for needle in find_leaks(path):
+        for needle in find_leaks(path, KDE_STRINGS, exempt=PRODUCT_TAGLINE):
             leaks.append(f"{path.relative_to(SRC)} uses {needle!r}")
 
     assert not leaks, (
@@ -126,7 +79,7 @@ def test_kde_strings_stay_inside_files_named_kde_star():
     for path in (SRC / "display").rglob("*.py"):
         if path.name.startswith("kde_") or "__pycache__" in path.parts:
             continue
-        for needle in find_leaks(path):
+        for needle in find_leaks(path, KDE_STRINGS, exempt=PRODUCT_TAGLINE):
             leaks.append(f"display/{path.name} uses {needle!r}")
 
     assert not leaks, "KDE strings in display/ outside kde_*.py:\n  " + "\n  ".join(
@@ -162,7 +115,7 @@ def test_detects_a_leak_in_real_code(tmp_path):
     leaky = tmp_path / "leaky.py"
     leaky.write_text('runner.run(["kscreen-doctor", "-j"])\n')
 
-    assert find_leaks(leaky) == ["kscreen-doctor"]
+    assert find_leaks(leaky, KDE_STRINGS) == ["kscreen-doctor"]
 
 
 def test_ignores_a_mention_in_a_comment_or_docstring(tmp_path):
@@ -175,11 +128,11 @@ def test_ignores_a_mention_in_a_comment_or_docstring(tmp_path):
         "x = 1\n"
     )
 
-    assert find_leaks(prose) == []
+    assert find_leaks(prose, KDE_STRINGS) == []
 
 
 def test_does_not_flag_the_product_tagline(tmp_path):
     tagline = tmp_path / "tagline.py"
     tagline.write_text('help_text = "a second monitor for KDE Plasma"\n')
 
-    assert find_leaks(tagline) == []
+    assert find_leaks(tagline, KDE_STRINGS, exempt=PRODUCT_TAGLINE) == []
