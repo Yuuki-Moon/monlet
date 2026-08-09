@@ -40,8 +40,8 @@ src/monlet/          application code
   cli.py             argparse entry point
   config.py          the one place settings are read
   paths.py           the one place file locations are defined
-  display/           virtual monitor backends      (M4 — does not exist yet)
-  capture/           pixels to browser             (M6 — does not exist yet)
+  display/           virtual monitor backends      (built in M4)
+  capture/           pixels to browser             (built in M4.5, extended in M6)
 tests/               pytest; must never touch the real display
 docs/                everything not needed every session
 .opencode/plugins/   hard rules that run regardless of what you decide
@@ -84,9 +84,14 @@ docs/                everything not needed every session
   loud.** Wrong facts on disk are worse than none — the next session trusts them.
 - **If the user asks for something contradicting `docs/DECISIONS.md`, point that
   out before doing it.**
-- End of session: update `docs/ROADMAP.md` (tick only verified items, refresh
-  "where I am right now", append one honest line to the session log) and
-  `docs/DECISIONS.md` if anything was decided. Commit.
+- End of session: update `docs/ROADMAP.md` (tick only verified items, **replace**
+  the "where I am right now" block) and `docs/DECISIONS.md` if anything was
+  decided. Commit.
+- **Keep `docs/ROADMAP.md` short — it is read first in every session.** The
+  session log lives in `docs/archive/HISTORY.md`; append your one honest line
+  *there*. When you replace "where I am right now", move the old block to that
+  archive too. **Replace, never append, in ROADMAP.md** — it grew to ~87 KB
+  once by appending and had to be split.
 
 ## Everything else is in docs/
 
@@ -98,6 +103,7 @@ docs/                everything not needed every session
 | `docs/ARCHITECTURE.md` | Module boundaries and data flow |
 | `RESEARCH.md` | Measured facts about the real hardware |
 | `docs/PRIOR-ART.md` | Why this exists vs Deskreen / KDE Connect |
+| `docs/archive/HISTORY.md` | **Rarely.** Session log + finished checklists. Only when you need why a past decision was made — and `DECISIONS.md` is the better answer first. |
 
 **`RESEARCH.md` beats `docs/BRIEF.md` §3 on any conflict** — it is measurement,
 that is desk research. Say out loud when they disagree.
