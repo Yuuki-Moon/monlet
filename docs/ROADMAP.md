@@ -490,6 +490,13 @@ written for it now** — the seams that support them exist for v1.0 reasons anyw
 - [ ] Adaptive bitrate
 - [ ] Stronger auth than the PIN
 - [ ] Other desktops / display servers (GNOME, Sway, KDE-on-X11)
+- [ ] **LAN mDNS hostname (e.g. `monlet.local`)** — single word you type on a
+  device with no camera instead of the IP address:port. Needs mDNS service
+  registration (Avahi/avahi-python, already installed on most KDE desktops).
+  Requested 2026-08-10.
+- [ ] **Manual rotation button** — auto-hiding on-screen button for devices
+  without a gyroscope. Requested 2026-08-10 alongside the orientation-resize
+  feature (Known bugs #1).
 
 ## The modularity budget
 
