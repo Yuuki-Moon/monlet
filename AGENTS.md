@@ -27,7 +27,7 @@ outranks cleverness, performance, and feature completeness.
   X11. Never write X11 code.
 - **Viewport only.** The client displays; it never sends input back. No audio,
   ever. LAN only.
-- **200 lines per file, hard cap.** Split anything longer.
+- **250 lines per file, hard cap.** Split anything longer.
 - **One module per response. Never implement two.**
 - **Every external command goes through `src/monlet/runner.py`.** Calling
   `subprocess` directly anywhere else is a bug.

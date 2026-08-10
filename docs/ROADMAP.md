@@ -167,7 +167,7 @@ Revise the numbers as you learn; don't treat them as commitments.
 - [~] `.opencode/plugins/display-guard.ts` — **the safety plugin.**
       Logic tested against 15 cases (7 blocked, 8 allowed) — **but not yet
       verified live inside opencode. That is your step.**
-- [~] `.opencode/plugins/file-size-guard.ts` — enforces the 200-line cap.
+- [~] `.opencode/plugins/file-size-guard.ts` — enforces the 250-line cap.
       Hard-blocks oversized `write`; reports after the fact on `edit` (a patch
       does not reveal the final size in advance).
 - [~] `.opencode/plugins/privacy-guard.ts` — **added this session**, blocks PII
@@ -436,7 +436,7 @@ removes everything including the polkit policy.
 - [ ] README section: "why not just use Deskreen or KDE Connect?" — the honest
       answer from M1 Block 0
 - [ ] `--help` output that actually helps
-- [ ] Every module under 200 lines — verified, not assumed
+- [ ] Every module under 250 lines — verified, not assumed
 - [ ] `docs/DECISIONS.md` complete
 - [ ] Full manual run-through from a clean machine
 - [ ] **Translate the main GitHub repo page (`README.md`) into a few other

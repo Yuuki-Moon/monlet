@@ -3,38 +3,36 @@
 Eager creation (M4.5/M5) is gone. `run()` now waits for a browser to
 report its screen size over /control (capture/control.py) BEFORE calling
 backend.create() -- the virtual monitor is sized to the tablet's actual
-screen via sizing.py, not created at a fixed fallback resolution. If no
-client connects within connect_timeout, nothing is ever created and the
-function raises TimeoutError (caught by first_light_cli.py for a clean
-exit-0 message, or daemon.py to report via status).
+screen via sizing.py, not created at a fixed fallback resolution.
 
 ORDER MATTERS, mirrors kde_wayland.py's safety rule:
   1. Backend availability check -- before touching ANYTHING.
   2. D7 warning (raw VNC port).
   3. Generate PIN -- before web server starts.
   4. Start web server (including /control with injected callback).
-  5. Wait for client report OR connect_timeout.
+  5. Wait for client report OR stop_event OR connect_timeout (D31).
   6. If client reports: sizing.py → backend.create() → bridge →
-     print/QR/PIN → on_ready → await stop_event.
+     await stop_event. If stop_event first: return immediately.
   7. ALWAYS tear down in reverse: bridge, then backend, then web server.
 
-Pure helpers (lan_ip, generate_password) moved to first_light_helpers.py
-to keep this file under the 200-line cap.
+Helpers (lan_ip, generate_password, announce) live in
+first_light_helpers.py to keep this file under the 200-line cap.
 """
 
 from __future__ import annotations
 
 import asyncio
 
-from . import auth, qr, sizing
+from . import auth, sizing
 from .capture import assets
 from .capture import web as web_module
 from .display.base import DisplayBackend
-from .first_light_helpers import (  # noqa: F401 — re-exported for first_light_cli.py
-    generate_password,
+from .first_light_helpers import (
+    announce,
+    generate_password,  # noqa: F401 — re-exported for first_light_cli.py
     lan_ip,
 )
-from .messages import d7_warning, firewall_hint
+from .messages import d7_warning
 from .runner import Runner
 
 
@@ -149,25 +147,41 @@ async def run(
         password=CHANGEME_password,
         pin=pin,
     )
-    print(f"Open this on your tablet: {url}")
-    # Pulled forward from M7 (D26) -- typing this URL on a tablet's
-    # on-screen keyboard is annoying enough it wasn't worth waiting.
-    # A scanned QR code skips the PIN entirely (the pin= above); typing
-    # the bare URL by hand lands on capture/pairing.py's entry form.
-    print(qr.render(url))
-    print(f"PIN: {pin}")
-    print(firewall_hint(web_port=server.port))
-
-    if on_ready is not None:
-        on_ready(url, pin)
-
-    if _on_server_ready is not None:
-        _on_server_ready(server.port, pin)
+    announce(
+        url=url,
+        pin=pin,
+        web_port=server.port,
+        on_ready=on_ready,
+        _on_server_ready=_on_server_ready,
+    )
 
     bridge_handle = None
     try:
-        await asyncio.wait_for(client_ready.wait(), timeout=connect_timeout)
+        # Wait for either a client report or a stop command — whichever
+        # arrives first (D31). A stop before any client connects must
+        # return now, not block for connect_timeout.
+        client = asyncio.ensure_future(client_ready.wait())
+        stopper = asyncio.ensure_future(stop_event.wait())
+        done, pending = await asyncio.wait(
+            {client, stopper},
+            timeout=connect_timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for p in pending:
+            p.cancel()
 
+        if stopper in done:
+            # stop_event arrived before any client — nothing was created.
+            # The finally block below still runs (bridge=None → no-op,
+            # backend.destroy() → no-op, web_module.stop() → clean).
+            return
+
+        if not done:
+            # Neither arrived before the timeout.
+            raise TimeoutError
+
+        # Client arrived first: normal create-on-connect path unchanged
+        # from here to the end of the try block.
         target_w, target_h = sizing.target_resolution(
             client_width=client_size["width"],
             client_height=client_size["height"],
@@ -178,8 +192,7 @@ async def run(
         bridge_handle = bridge_module.start(
             runner, bridge_port=bridge_port, vnc_port=vnc_port
         )
-        print("Client connected -- streaming.")
-        print("Press Ctrl+C to stop.")
+        print("Client connected -- streaming.  Press Ctrl+C to stop.")
 
         await stop_event.wait()
     finally:

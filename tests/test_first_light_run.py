@@ -48,16 +48,13 @@ class TestRunOrdering:
     """
 
     def test_happy_path_creates_then_tears_down_in_order(self, monkeypatch):
-        # is_available() reads XDG_SESSION_TYPE and checks both KDE
-        # programs are "installed" -- same setup test_kde_wayland.py's own
-        # is_available() tests use, since this test drives the same real
-        # backend through first_light.py instead of calling it directly.
         monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
         fake = runner_that_finds_the_output()
         fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
         backend = backend_with(fake)
         stop_event = asyncio.Event()
-        stop_event.set()
+        # stop_event is NOT pre-set -- we want the timeout path (no client,
+        # connect_timeout=0.01), not the early-stop path (D31).
 
         async def scenario():
             with pytest.raises(TimeoutError):
@@ -89,7 +86,8 @@ class TestRunOrdering:
         fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
         backend = backend_with(fake)
         stop_event = asyncio.Event()
-        stop_event.set()
+        # NOT pre-set -- the timeout path (no client, connect_timeout=0.01)
+        # is what we're testing, not the early-stop path (D31).
 
         async def scenario():
             with pytest.raises(TimeoutError):

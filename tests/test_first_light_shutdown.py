@@ -84,7 +84,9 @@ def test_stop_event_before_any_client_returns_promptly(monkeypatch):
 
 
 def test_stop_before_client_never_creates_a_monitor(monkeypatch):
-    """stop_event arriving before a client must never call backend.create()."""
+    """stop_event arriving before a client returns cleanly (no TimeoutError)
+    and never calls backend.create() (D31). The pre-stop path is a normal
+    return now, not a raised error."""
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
     fake = runner_that_finds_the_output()
     fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
@@ -93,21 +95,20 @@ def test_stop_before_client_never_creates_a_monitor(monkeypatch):
     stop_event.set()
 
     async def scenario():
-        with pytest.raises(TimeoutError):
-            await first_light.run(
-                backend=backend,
-                runner=fake,
-                bridge_module=_FakeBridgeModule(),
-                width=1920,
-                height=1080,
-                web_port=0,
-                bridge_port=6080,
-                vnc_port=5905,
-                CHANGEME_password="CHANGEME1",
-                stop_event=stop_event,
-                remember_device=True,
-                connect_timeout=0.01,
-            )
+        await first_light.run(
+            backend=backend,
+            runner=fake,
+            bridge_module=_FakeBridgeModule(),
+            width=1920,
+            height=1080,
+            web_port=0,
+            bridge_port=6080,
+            vnc_port=5905,
+            CHANGEME_password="CHANGEME1",
+            stop_event=stop_event,
+            remember_device=True,
+            connect_timeout=30,
+        )
 
     asyncio.run(scenario())
 

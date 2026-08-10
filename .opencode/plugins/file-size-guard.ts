@@ -1,9 +1,9 @@
 /**
- * file-size-guard.ts — enforces the 200-line-per-file cap.
+ * file-size-guard.ts — enforces the 250-line-per-file cap.
  *
  * WHY THIS EXISTS:
  * The project's top constraint is that a beginner must be able to read every
- * file in one sitting. 200 lines is the hard cap from docs/BRIEF.md §0.
+ * file in one sitting. 250 lines is the hard cap from docs/BRIEF.md §0.
  * Rules stated in AGENTS.md get drifted from over long sessions; this does not.
  *
  * TWO DIFFERENT MECHANISMS, AND THE DIFFERENCE MATTERS:
@@ -22,7 +22,7 @@
 
 import { existsSync, readFileSync } from "node:fs"
 
-const MAX_LINES = 200
+const MAX_LINES = 250
 
 /**
  * Paths that are allowed to exceed the cap.

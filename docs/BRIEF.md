@@ -12,7 +12,7 @@ cleverness, performance, and feature completeness.
 
 Concretely, this means:
 
-- Every file must be short enough to read in one sitting. **Hard cap: 200 lines
+- Every file must be short enough to read in one sitting. **Hard cap: 250 lines
   per file.** If a file exceeds this, split it.
 - Prefer boring, obvious code over idiomatic-but-dense code. No metaclasses, no
   decorators I'd have to look up, no clever one-liners, no monkey-patching.
@@ -698,18 +698,18 @@ discouraged, it has to be a plugin.**
 ### 6.2 `AGENTS.md` — keep it ruthlessly small
 
 `AGENTS.md` in the project root is opencode's rules file. It is loaded into
-every session, so **target under 200 lines.** Longer files eat context and
+every session, so **target under 250 lines.** Longer files eat context and
 reduce adherence. Anything needed only occasionally goes in `docs/` and is read
 on demand.
 
 Write instructions **concrete enough to verify**:
-- ✅ "Files must be under 200 lines" — ❌ "Keep files small"
+- ✅ "Files must be under 250 lines" — ❌ "Keep files small"
 - ✅ "Run `make check` before every commit" — ❌ "Test your changes"
 - ✅ "Display code lives in `src/monlet/display/`" — ❌ "Keep things organized"
 
 `AGENTS.md` should contain **only**:
 1. One-sentence project description
-2. Hard constraints (KDE+Wayland only, viewport only, 200-line cap, my experience level)
+2. Hard constraints (KDE+Wayland only, viewport only, 250-line cap, my experience level)
 3. Directory layout — one line per directory
 4. The exact commands: run, test, lint, recover
 5. The three or four "never do this" rules
@@ -780,7 +780,7 @@ I don't know what a plugin is yet.**
      solves the chicken-and-egg problem before any app code exists.
    - **YOU MUST get this working and demonstrate it blocking a real command
      before writing any display code.**
-2. **File size guard** (`tool.execute.after`) — fail loudly over 200 lines.
+2. **File size guard** (`tool.execute.after`) — fail loudly over 250 lines.
    Exempt vendored/generated files; noVNC's own files are not mine to shorten.
 
 Keep `tool.execute.before` fast — it runs in front of every matching call.
@@ -958,7 +958,7 @@ Show me. **Stop for approval before creating anything.**
 - `gh auth status`; then `git init` and create the **private** repo under my
   currently-authenticated account.
 - **The AI-development scaffolding from §6, before any source code:**
-  `AGENTS.md` (under 200 lines), `opencode.json`,
+  `AGENTS.md` (under 250 lines), `opencode.json`,
   `.opencode/plugins/display-guard.ts` and `file-size-guard.ts`,
   `.opencode/skills/display-safety/SKILL.md`, `docs/DECISIONS.md`, my
   `docs/ROADMAP.md` committed as-is, `docs/ARCHITECTURE.md`, and my

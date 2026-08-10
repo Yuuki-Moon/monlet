@@ -45,3 +45,32 @@ def generate_password() -> str:
     how long a value is generated).
     """
     return secrets.token_urlsafe(8)[:8]
+
+
+def announce(
+    *,
+    url: str,
+    pin: str,
+    web_port: int,
+    on_ready=None,
+    _on_server_ready=None,
+) -> None:
+    """Print the URL, QR, PIN, and firewall hint; fire callbacks.
+
+    Extracted from first_light.run() to keep that file under the 200-line
+    cap. Called each time run() has a URL to report — once at startup
+    (D30) and conceptually could be called again post-reconnect.
+    """
+    from . import qr
+    from .messages import firewall_hint
+
+    print(f"Open this on your tablet: {url}")
+    print(qr.render(url))
+    print(f"PIN: {pin}")
+    print(firewall_hint(web_port=web_port))
+
+    if on_ready is not None:
+        on_ready(url, pin)
+
+    if _on_server_ready is not None:
+        _on_server_ready(web_port, pin)
