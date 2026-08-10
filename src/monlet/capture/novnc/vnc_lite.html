@@ -279,6 +279,49 @@
         // Set parameters that can be changed on an active connection
         rfb.viewOnly = readQueryVariable('view_only', false);
         rfb.scaleViewport = readQueryVariable('scale', false);
+
+        // --- monlet rotation-detection resize handler ---
+        // screen.width/height change when the device rotates; a plain
+        // window resize (keyboard opening, etc.) changes innerHeight
+        // without touching screen dimensions, so comparing against
+        // last-sent values naturally filters out false positives.
+        let lastSentWidth = screen.width;
+        let lastSentHeight = screen.height;
+        let rotateTimer = null;
+
+        function sendRotationReport() {
+            if (!controlSocket
+                || controlSocket.readyState !== WebSocket.OPEN) {
+                return;
+            }
+            if (screen.width === lastSentWidth
+                && screen.height === lastSentHeight) {
+                return;
+            }
+            lastSentWidth = screen.width;
+            lastSentHeight = screen.height;
+            controlSocket.send(JSON.stringify({
+                width: screen.width,
+                height: screen.height,
+                devicePixelRatio: window.devicePixelRatio,
+            }));
+            // The server replies after destroy+recreate — reload so
+            // the browser picks up the new VNC framebuffer size with
+            // a fresh RFB connection.
+            controlSocket.onmessage = function (e) {
+                try {
+                    var reply = JSON.parse(e.data);
+                    if (reply.ok) { location.reload(); }
+                } catch (_) { /* ignore */ }
+            };
+        }
+
+        // Debounce: resize fires dozens of times during a single
+        // rotation animation on Android; only act once it settles.
+        window.addEventListener('resize', function () {
+            if (rotateTimer) { clearTimeout(rotateTimer); }
+            rotateTimer = setTimeout(sendRotationReport, 300);
+        });
     </script>
 </head>
 
