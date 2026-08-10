@@ -25,33 +25,25 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **M6 — create-on-connect is LIVE `[~]` (2026-08-10, D30).**
-> `make check` green at 274 tests. **Not yet user-verified against
+> **M6 — create-on-connect is LIVE `[~]` (2026-08-10, D30/D31).**
+> `make check` green at 277 tests. **Not yet user-verified against
 > a real tablet.**
 >
-> **This session — live-testing, bug-fix, and a known bug left open.**
-> Found that create-on-connect (d47162c, 2026-08-09) shipped with a
-> chicken-and-egg bug: `on_ready(url, pin)` was called only AFTER a
-> client connected, but the URL itself is how a client finds the
-> server — so nothing ever connected. `monlet on` hung with "the
-> daemon did not answer in time"; `monlet first-light` printed only
-> the D7 warning and sat silent. Fixed (D30): `on_ready` now fires
-> immediately after `web_module.start()`, before the client-wait.
-> The bridge port is sent in the `/control` size-report reply
-> (option c from plan mode) so the browser learns it from the same
-> channel; the query-param `port=` is a fallback.
+> **Two bugs fixed this session, both from the create-on-connect
+> rewrite (d47162c, 2026-08-09):**
 >
-> **Also found this session, NOT fixed — daemon shutdown is broken.**
-> `monlet off` sends the stop command over IPC, the daemon closes
-> its socket file and the CLI prints "Stopped.", but the daemon
-> process stays alive and never logs "monletd stopped". Reproduced
-> twice this session; a daemon from Aug 9 (PID 40840) was also
-> still alive ~19 hours later. `--recover` cleans up the display
-> side, and the stuck process is non-display-mutating (no monitor
-> exists yet), so it's not an emergency — it's a busy-wait or hung
-> cleanup that a dedicated debug session should chase down.
-> **DO NOT start any other work until this is fixed — a daemon that
-> won't die makes every test unreliable.** See Known bugs below.
+> 1. **Chicken-and-egg `on` hang (D30):** `on_ready(url, pin)` was
+>    called only AFTER a client connected, but the URL itself is how
+>    a client finds the server. Fixed: `on_ready` fires immediately
+>    after `web_module.start()`. Bridge port sent in `/control`
+>    reply; query-param `port=` is a fallback.
+> 2. **Daemon-shutdown hang (D31):** `off` before any client arrived
+>    blocked for the full `connect_timeout` (300s) because the
+>    client-wait only listened for `client_ready`, not `stop_event`.
+>    Fixed: `asyncio.wait(..., FIRST_COMPLETED)` over both. `off`
+>    now returns in ~0.2s; `"monletd stopped"` is logged.
+>    Live-verified: on → status → toggle-off → process exits,
+>    display byte-identical to baseline.
 >
 > **Still left in M6, unticked in the checklist below:**
 > - **Reconnect as a first-class path** — state machine unbuilt,
@@ -60,9 +52,9 @@ If it hasn't been run and checked by a human, it's `[~]`.
 > - **VNC port lockdown** (D7 — a requirement, not polish)
 > - **Quality setting lives in config** (exists but unread)
 >
-> **Next up:** the daemon-shutdown bug — trace why `monlet off`
-> doesn't bring the process down. Nothing else can be reliably tested
-> until that works. After that: reconnect state machine.
+> **Next up:** user runs `monlet on` from a fresh terminal, opens the
+> printed URL on their real tablet, and confirms the picture arrives.
+> After a real-device round: reconnect state machine.
 
 ---
 
@@ -70,7 +62,6 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 | # | Bug | Found | Impact |
 |---|---|---|---|
-| 1 | **Daemon does not exit after `off`.** IPC `off` command is received, socket file is removed, CLI prints "Stopped." — but the `_run-daemon` process stays alive and never logs "monletd stopped." Reproduced twice 2026-08-10; also present on the Aug 9 run (PID 40840 still alive ~19h later). `--recover` cleans up the display side. | 2026-08-10 | Makes every test unreliable — no reliable way to start/stop/restart until fixed. **Must fix before any other M6 work.** |
 
 ---
 

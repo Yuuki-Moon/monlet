@@ -1014,3 +1014,58 @@ teardown was also exercised once and worked without incident.
   first-light` prints URL/QR/PIN/D7/firewall-hint and waits for client.
 - **Source:** live-testing session (2026-08-10). The bug was found by
   literally running `monlet on` on real hardware, not from code review.
+
+## D31 — Wait on `stop_event` as well as `client_ready` during the client-wait
+
+- **Date:** 2026-08-10 · **Status:** Settled, implemented, live-verified
+  on real hardware
+- **Decision:** `first_light.run()`'s two-condition client-wait at
+  `client_ready` now also waits on `stop_event`, using `asyncio.wait(...
+  FIRST_COMPLETED)` with cancellation of the loser. Three outcomes:
+  1. `stop_event` first → return cleanly (nothing was created, `finally:`
+     still runs teardown)
+  2. `client_ready` first → normal create-on-connect path (unchanged
+     from D27/D28)
+  3. neither in `connect_timeout` → `raise TimeoutError` (unchanged)
+  - **Root cause found and fixed:** commit d47162c (D27/D28) added the
+    `await asyncio.wait_for(client_ready.wait(), timeout=...)` client-wait
+    and the separate `await stop_event.wait()` post-create, but `stop_event`
+    was never part of the PRE-create wait. When `off` arrived before any
+    client, `daemon.serve()`'s `await stop_event.wait()` returned, entered
+    the `finally:` block, and `await first_light_task` hung for the
+    remaining `connect_timeout` (300s in the real daemon). The CLI printed
+    "Stopped." because the IPC reply went out (stop_event was set), but
+    the daemon process lived on — not a permanent hang, but a 300s one
+    that was observed three times across two sessions.
+  - **The exact shape matches D30's bug:** both trace to the same
+    create-on-connect rewrite (d47162c) adding a blocking client-wait
+    without revisiting what else needed to stay responsive during it.
+  - **`cmd_off`'s "Stopped." print is still optimistic** (prints as soon
+    as the daemon acknowledges, not after it actually exits). Recorded as
+    a deferred item — with the 300s block gone, the gap is ~0.2s and
+    almost never matters, but `daemon.py`'s docstring over-promises ("a
+    promise the screen is really gone") until this is tightened.
+  - **Correction to an earlier "fact" I reported:** I said yesterday that
+    the daemon's socket file was removed while the process lived on and
+    called that contradictory. That was wrong — `_remove_socket_file()`
+    ran *after* `await first_light_task` in serve()'s finally block, so
+    it had NOT run yet. What I was reading was a different daemon's stale
+    state. The real story is the straightforward 300s block above.
+- **Rejected:** a dedicated pre-connect "shutting down" flag on `_State`
+  — the `stop_event` is already the shutdown signal and checking it in
+  the wait is the simplest change with no new state.
+- **Test-first:** `tests/test_first_light_shutdown.py` with 3 tests
+  written first, shown failing (the timing test blocked for 5s), then
+  all 3 passing after the fix. 3 pre-existing tests updated (they were
+  pre-setting stop_event as a "don't hang" trick and expecting
+  TimeoutError; with the fix, pre-set stop_event means "return cleanly").
+  `make check` green at 277 tests (was 274, +3 new, 0 lost).
+- **Live-verified 2026-08-10:** `monlet on` → `status` → bare `monlet`
+  (toggle-off) → process is gone, `"monletd stopped"` logged 0.2s after
+  start, display byte-identical to baseline. `monlet off` again prints
+  "not running" as expected.
+- **Source:** live-testing session (2026-08-10). The bug was found by
+  literally running `monlet on` and `monlet off` on real hardware and
+  noticing the daemon PID was still alive. Isolated reproduction in
+  Python confirmed the mechanism; the fix was validated in isolation
+  before touching the real daemon code.
