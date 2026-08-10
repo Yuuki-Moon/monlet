@@ -53,6 +53,20 @@
             overflow: hidden;
         }
 
+        #monletDiag {
+            position: fixed;
+            bottom: 0; left: 0; right: 0;
+            background: rgba(0,0,0,0.78);
+            color: #0f0;
+            font: 11px monospace;
+            padding: 2px 4px;
+            z-index: 9999;
+            pointer-events: none;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
     </style>
 
     <script type="module" crossorigin="anonymous">
@@ -174,9 +188,14 @@
 
                 await new Promise(function (resolve) {
                     ws.onopen = function () {
+                        // Use innerWidth/innerHeight, not screen.*: iOS
+                        // Safari keeps screen.* constant across rotation
+                        // (always physical-portrait), so a landscape connect
+                        // would still get a portrait monitor. The visible
+                        // viewport reflects the device's actual orientation.
                         ws.send(JSON.stringify({
-                            width: screen.width,
-                            height: screen.height,
+                            width: window.innerWidth,
+                            height: window.innerHeight,
                             devicePixelRatio: window.devicePixelRatio,
                         }));
                     };
@@ -280,47 +299,97 @@
         rfb.viewOnly = readQueryVariable('view_only', false);
         rfb.scaleViewport = readQueryVariable('scale', false);
 
-        // --- monlet rotation-detection resize handler ---
-        // screen.width/height change when the device rotates; a plain
-        // window resize (keyboard opening, etc.) changes innerHeight
-        // without touching screen dimensions, so comparing against
-        // last-sent values naturally filters out false positives.
-        let lastSentWidth = screen.width;
-        let lastSentHeight = screen.height;
+        // --- monlet rotation detection ---
+        // iOS Safari keeps screen.* constant across rotation, so the prior
+        // screen.*-based guard never fired. Detection now uses orientation
+        // (innerWidth >= innerHeight), which is the actual signal we cared
+        // about and is cross-platform. A plain keyboard-open resize does
+        // NOT flip orientation, so the false-positive filter still holds.
+        // A ~10% size tolerance also filters Safari's URL bar show/hide
+        // shrinking innerHeight slightly without changing orientation.
+        let lastSentW = window.innerWidth;
+        let lastSentH = window.innerHeight;
+        let lastOrient = window.innerWidth >= window.innerHeight
+            ? 'landscape' : 'portrait';
         let rotateTimer = null;
 
-        function sendRotationReport() {
+        function _orient(w, h) { return w >= h ? 'landscape' : 'portrait'; }
+
+        function _sendDiag(reason) {
             if (!controlSocket
-                || controlSocket.readyState !== WebSocket.OPEN) {
-                return;
-            }
-            if (screen.width === lastSentWidth
-                && screen.height === lastSentHeight) {
-                return;
-            }
-            lastSentWidth = screen.width;
-            lastSentHeight = screen.height;
+                || controlSocket.readyState !== WebSocket.OPEN) return;
             controlSocket.send(JSON.stringify({
-                width: screen.width,
-                height: screen.height,
-                devicePixelRatio: window.devicePixelRatio,
+                diag: true,
+                reason: reason,
+                screenW: screen.width, screenH: screen.height,
+                innerW: window.innerWidth, innerH: window.innerHeight,
+                dpr: window.devicePixelRatio,
+                orient: _orient(window.innerWidth, window.innerHeight),
+                screenOrient: (screen.orientation
+                    && screen.orientation.type) || 'unknown',
             }));
-            // The server replies after destroy+recreate — reload so
-            // the browser picks up the new VNC framebuffer size with
-            // a fresh RFB connection.
+            // Diag replies arrive on the same handler as resize replies:
+            // accept either to keep the path uniform.
             controlSocket.onmessage = function (e) {
                 try {
-                    var reply = JSON.parse(e.data);
-                    if (reply.ok) { location.reload(); }
+                    var r = JSON.parse(e.data);
+                    if (r.ok && !r.diag) location.reload();
                 } catch (_) { /* ignore */ }
             };
         }
 
-        // Debounce: resize fires dozens of times during a single
-        // rotation animation on Android; only act once it settles.
-        window.addEventListener('resize', function () {
-            if (rotateTimer) { clearTimeout(rotateTimer); }
-            rotateTimer = setTimeout(sendRotationReport, 300);
+        function sendRotationReport() {
+            if (!controlSocket
+                || controlSocket.readyState !== WebSocket.OPEN) return;
+            var w = window.innerWidth, h = window.innerHeight;
+            var orient = _orient(w, h);
+            // Only fire on orientation flip OR a >10% size change (URL bar
+            // show/hide is below this threshold).
+            var wDiff = Math.abs(w - lastSentW) / Math.max(lastSentW, 1);
+            var hDiff = Math.abs(h - lastSentH) / Math.max(lastSentH, 1);
+            if (orient === lastOrient && wDiff < 0.10 && hDiff < 0.10) return;
+            lastSentW = w; lastSentH = h; lastOrient = orient;
+            controlSocket.send(JSON.stringify({
+                width: w, height: h,
+                devicePixelRatio: window.devicePixelRatio,
+            }));
+            controlSocket.onmessage = function (e) {
+                try {
+                    var r = JSON.parse(e.data);
+                    if (r.ok) location.reload();
+                } catch (_) { /* ignore */ }
+            };
+        }
+
+        // Diag + resize on the same events. Diag fires on every settled
+        // resize; resize only fires when orientation actually flips or
+        // dimensions change meaningfully (>10%).
+        function _updateDiagBox() {
+            var el = document.getElementById('monletDiag');
+            if (!el) return;
+            var sw = screen.width, sh = screen.height;
+            var iw = window.innerWidth, ih = window.innerHeight;
+            var dpr = window.devicePixelRatio;
+            var so = (screen.orientation && screen.orientation.type)
+                || 'n/a';
+            var io = _orient(iw, ih);
+            el.textContent = 'screen: ' + sw + 'x' + sh
+                + '  inner: ' + iw + 'x' + ih
+                + '  dpr: ' + dpr
+                + '  sOrient: ' + so
+                + '  iOrient: ' + io;
+        }
+        _updateDiagBox();
+
+        ['resize', 'orientationchange'].forEach(function (ev) {
+            window.addEventListener(ev, function () {
+                _updateDiagBox();
+                if (rotateTimer) clearTimeout(rotateTimer);
+                rotateTimer = setTimeout(function () {
+                    _sendDiag(ev);
+                    sendRotationReport();
+                }, 300);
+            });
         });
     </script>
 </head>
@@ -333,5 +402,6 @@
     <div id="screen">
         <!-- This is where the remote screen will appear -->
     </div>
+    <div id="monletDiag">diag starting…</div>
 </body>
 </html>

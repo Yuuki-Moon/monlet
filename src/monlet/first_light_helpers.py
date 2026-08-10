@@ -90,28 +90,73 @@ def make_resize_handler(
     """Return a callback that handles a rotation-driven resize report.
 
     Each call:
-      1. Computes a new target resolution via sizing.target_resolution().
-      2. If unchanged from current_size: no-op, replies {"ok": true}.
-      3. If changed: stop bridge, destroy backend, create backend at new
-         size, restart bridge, update current_size + bridge_ref, reply.
+      1. Abort cleanly if the initial create-on-connect has not finished yet
+         (current_size empty, bridge_ref empty) — replying an error rather
+         than racing the connect path.
+      2. Compute the target resolution via sizing.target_resolution().
+      3. No-op if the target matches the current size.
+      4. Otherwise stop bridge, destroy backend, create at new size, restart
+         bridge, update current_size + bridge_ref.
 
     Spike result (2026-08-10): kscreen-doctor set_mode() does NOT cause
     krfb-virtualmonitor to update its VNC framebuffer, so the only working
     path is destroy + recreate — the same create-on-connect sequence.
+
+    Logs every step to paths.log_file() via the daemon's basicConfig. None
+    of this prints to stdout — first_light.run() is detached from any
+    terminal the user can see by the time a resize can arrive.
     """
+    import logging
+
     from . import sizing
 
     def handler(cw: int, ch: int, dpr: float) -> dict:
+        # If the initial create-on-connect has not finished, refuse so the
+        # race (resize arrives before first create) cannot destroy a
+        # backend that was never built. Using .get avoids a KeyError on a
+        # still-empty dict (a bug discovered while investigating the
+        # initial iOS rotation failure — bracket access crashed on {}).
+        cur_w = current_size.get("width")
+        cur_h = current_size.get("height")
+        if cur_w is None or cur_h is None or not bridge_ref:
+            logging.warning(
+                "resize report %dx%d@dpr=%s arrived before initial "
+                "create finished (current_size=%s, bridge_ref=%s)",
+                cw,
+                ch,
+                dpr,
+                current_size,
+                bool(bridge_ref),
+            )
+            return {"ok": False, "error": "monitor not yet created"}
+
         target_w, target_h = sizing.target_resolution(
             client_width=cw,
             client_height=ch,
             device_pixel_ratio=dpr,
         )
-        if target_w == current_size["width"] and target_h == current_size["height"]:
+
+        if target_w == cur_w and target_h == cur_h:
+            logging.info(
+                "resize report %dx%d -> target %dx%d, same as current, no-op",
+                cw,
+                ch,
+                target_w,
+                target_h,
+            )
             return {"ok": True, "bridgePort": bridge_port}
 
-        if bridge_ref:
-            bridge_module.stop(bridge_ref[0])
+        logging.info(
+            "resize report %dx%d -> rebuilding at %dx%d (was %dx%d)",
+            cw,
+            ch,
+            target_w,
+            target_h,
+            cur_w,
+            cur_h,
+        )
+
+        bridge_module.stop(bridge_ref[0])
         backend.destroy()
         backend.create(target_w, target_h)
         bridge_ref.clear()
@@ -124,6 +169,12 @@ def make_resize_handler(
         )
         current_size["width"] = target_w
         current_size["height"] = target_h
+
+        logging.info(
+            "resize complete: backend recreated at %dx%d, bridge restarted",
+            target_w,
+            target_h,
+        )
         return {"ok": True, "bridgePort": bridge_port}
 
     return handler

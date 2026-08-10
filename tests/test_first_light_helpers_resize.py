@@ -89,14 +89,17 @@ class TestMakeResizeHandler:
         assert bm.stop_calls == 1
 
     def test_bridge_port_in_reply(self):
+        bridge_ref = []
+        bm = _FakeBridge()
+        bridge_ref.append(bm.start())  # bridge is up
         reply = make_resize_handler(
             backend=_BackendStub(),
-            bridge_module=_FakeBridge(),
+            bridge_module=bm,
             runner=_FakeRunnerStub(),
             bridge_port=7842,
             vnc_port=5905,
             current_size={"width": 1920, "height": 1080},
-            bridge_ref=[],
+            bridge_ref=bridge_ref,
         )(1080, 1920, 2.0)
         assert reply["bridgePort"] == 7842
 
@@ -106,6 +109,30 @@ class TestMakeResizeHandler:
         import monlet.first_light_helpers
 
         assert monlet.first_light_helpers.make_resize_handler is make_resize_handler
+
+    def test_race_resize_before_initial_create_returns_error_not_crash(self):
+        # Discovered while investigating the iOS rotation failure: bracket
+        # access to current_size["width"] on a still-empty dict raised
+        # KeyError. The handler must abort cleanly when the initial create
+        # has not finished yet (resize raced the connect).
+        backend = _BackendStub()
+        bm = _FakeBridge()
+        bridge_ref = []  # bridge not started yet
+        cb = make_resize_handler(
+            backend=backend,
+            bridge_module=bm,
+            runner=_FakeRunnerStub(),
+            bridge_port=6080,
+            vnc_port=5905,
+            current_size={},  # not populated yet — the race
+            bridge_ref=bridge_ref,
+        )
+        reply = cb(800, 1280, 2.0)
+        assert reply["ok"] is False
+        assert "not yet" in reply["error"]
+        # Must not have started/destroyed anything.
+        assert bm.stop_calls == 0
+        assert backend.get_output_name() is None
 
 
 # --- fakes ---------------------------------------------------------------

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Callable
 
 from aiohttp import web
@@ -81,15 +82,10 @@ def make_handler(
     seconds rather than leaving the browser hanging.
 
     on_resize(width, height, devicePixelRatio) -> dict: optional.
-    After the initial size report, the socket stays open to receive
-    subsequent size reports — each one means the device rotated (or
-    some other event changed screen.width/height).  The callback's
-    return value is sent back to the client as a reply.  A malformed
-    message is reported as an error but does NOT close the socket —
-    the stream survives one bad frame.  When None (the default, and
-    every caller before this session), subsequent messages are
-    silently discarded — zero behaviour change.
-
+    After the initial report, the socket stays open for subsequent
+    size reports — each one means the device rotated. Return value
+    is the reply. Malformed message reported as error but does NOT
+    close the socket. None = no-op default.
     on_disconnect() -> None: optional, no arguments -- this session's job
     is only to say "the client is gone", not why (clean tab close vs.
     network drop are not distinguished; a future session can add that if
@@ -182,16 +178,35 @@ def make_handler(
             return ws
 
         # Loop on every message the client sends after the initial
-        # report.  Valid resize reports are dispatched to on_resize;
-        # everything else is silently ignored or reported as an error
-        # without closing the socket -- one bad message must not kill
-        # the stream.
+        # report. Diagnostic payloads ({"diag": true, ...}) are logged
+        # and acknowledged without dispatching to on_resize — the
+        # rotation diagnostic uses these.
         async for _msg in ws:
-            if on_resize is None or _msg.type != web.WSMsgType.TEXT:
+            if _msg.type != web.WSMsgType.TEXT:
                 continue
 
             try:
                 data = json.loads(_msg.data)
+            except json.JSONDecodeError as exc:
+                logging.warning("post-reply bad JSON: %s", exc)
+                try:
+                    await ws.send_json({"ok": False, "error": str(exc)})
+                except ConnectionError:
+                    break
+                continue
+
+            if data.get("diag"):
+                logging.info("diag: %s", json.dumps(data))
+                try:
+                    await ws.send_json({"ok": True, "diag": True})
+                except ConnectionError:
+                    break
+                continue
+
+            if on_resize is None:
+                continue
+
+            try:
                 cw = data["width"]
                 ch = data["height"]
                 dpr = data["devicePixelRatio"]
@@ -201,16 +216,20 @@ def make_handler(
                     raise ValueError("height must be a positive integer")
                 if not (isinstance(dpr, (int, float)) and dpr > 0):
                     raise ValueError("devicePixelRatio must be a positive number")
-            except (json.JSONDecodeError, KeyError, ValueError) as exc:
+            except (KeyError, ValueError) as exc:
+                logging.warning("post-reply bad schema: %s", exc)
                 try:
                     await ws.send_json({"ok": False, "error": str(exc)})
                 except ConnectionError:
                     break
                 continue
 
+            logging.info("resize report received: %dx%d@dpr=%s", cw, ch, dpr)
+
             try:
                 reply = on_resize(cw, ch, float(dpr))
             except Exception as exc:
+                logging.error("on_resize raised: %s", exc, exc_info=True)
                 try:
                     await ws.send_json({"ok": False, "error": str(exc)})
                 except ConnectionError:

@@ -1,10 +1,4 @@
-"""capture/control.py — on_resize: subsequent size reports over the open socket.
-
-When on_resize is provided the /control WebSocket reads every message after
-the first report: valid JSON calls on_resize(cw, ch, dpr), sends the returned
-dict back.  Malformed messages are ignored without killing the connection.
-on_disconnect still fires on close regardless of how many resizes happened.
-"""
+"""capture/control.py — on_resize: subsequent size reports over the open socket."""
 
 from __future__ import annotations
 
@@ -25,7 +19,6 @@ def _redirect_xdg_dirs(tmp_path, monkeypatch):
 
 
 async def _size_report_then_resize(ws, report, resize):
-    """Send the initial report, read reply, send resize, return both replies."""
     await ws.send_json(report)
     first = await ws.receive_json()
     await ws.send_json(resize)
@@ -127,8 +120,6 @@ def test_malformed_subsequent_message_is_ignored_socket_stays_open():
                     # Consume the error reply for the bad message.
                     err = await ws.receive_json()
                     assert err["ok"] is False
-
-                    # A valid resize right after should still work.
                     await ws.send_json(
                         {"width": 800, "height": 1280, "devicePixelRatio": 2.0}
                     )
