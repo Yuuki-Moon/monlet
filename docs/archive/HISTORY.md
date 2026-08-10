@@ -930,3 +930,50 @@ Also added QR-code output to `monlet status` (terminal-free use case: the comman
 | 2026-08-10 | M6 | **Zombie daemon (D35): `status` reported "running" + QR for a dead web server.** Measured: daemon PID alive 4h04m, `monlet status` → exit 0 "monlet is running" plus QR, `ss -ltn` → nothing on 7842. From the daemon's own log: started 13:53:34, no client connected, `connect_timeout` (300s) fired, `first_light.run()` returned and tore the web server down — but `state.ready` was set once by `on_ready()` and never cleared. `cmd_status` checks `ready` before `error` (D30), so the stored timeout message was unreachable. Fixed: `_State.serving_stopped()` clears ready/url/pin, called in a `finally` in `run_first_light()`. `cmd_status` no longer asserts "starting..." in the ambiguous case. `make check` green at 289 (+3 tests). Live-verified: the exact zombie state now prints the real reason ("No client connected within 300s.") instead of a QR to a dead port.
 
 | 2026-08-10 | M6 | **End-of-session wrap-up.** Phone verified working live (4 bugs D30–D35 all confirmed fixed by user). `make check` green at 289 tests. Committed the plan for implementing `config.load()` (`docs/PLANS/config-load-toml.md`). D33–D35 added to DECISIONS.md; ROADMAP "Where I am right now" replaced with current state. Unticked items carried forward. Uncommitted future-feature notes in ROADMAP.md preserved as the user's own work.
+
+| 2026-08-10 | M6 | **Config file loading — `config.load()` now reads a real TOML file from disk.** Tests-first (8 cases, 7 failing → all green). Implementation: `tomllib.load()` → per-key loop against `Config` dataclass fields (via `get_type_hints()` because `from __future__ import annotations` turns `.type` into strings). Missing file → `Config()` silently. Malformed/non-UTF-8 → one stderr warning + defaults. Unknown key or wrong type → warning for that key, rest applied. Triple `config.load()` call in `sizing.py` collapsed to one local. Stale TODOs in `config.py:8` and `paths.py:7` corrected. `make check` green at 297 tests (+8). Not yet user-verified against a real daemon. ROADMAP "Where I am right now" replaced.
+
+---
+## Superseded — Where I am right now (2026-08-10, post-D30–D35)
+
+> **M6 — create-on-connect is LIVE `[x]` (2026-08-10, D30–D35).**
+> `make check` green at 289 tests. **User-verified on a real phone and
+> desktop browser:** QR scan works, manual-PIN path works, grey screen
+> gone on both paths, aspect ratio correct, streaming works. Viewport-only
+> guarantee intact on all paths (measured, not assumed — D33/D34).
+>
+> **Six bugs found and fixed this session (2026-08-10), all live-verified
+> against the running daemon:**
+>
+> 1. **on_ready timing (D30):** `on_ready` fired only after client connect,
+>    making `monlet on` hang. Fixed: fires immediately after server start;
+>    bridge port sent in `/control` reply.
+> 2. **Daemon-shutdown hang (D31):** `off` before any client blocked
+>    `connect_timeout` (300s). Fixed: `asyncio.wait(FIRST_COMPLETED)`.
+> 3. **Bridge race (D32):** `/control` replied before websockify listened
+>    → first load needed refresh. Fixed: `stream_ready` event.
+> 4. **PIN form dropped query params (D33):** HTML GET form replaces the
+>    query string, so `scale`/`view_only` were lost → 1:1 rendering =
+>    grey screen on a phone, input not suppressed. Fixed: form round-trips
+>    params as hidden fields from a fixed allowlist.
+> 5. **Bare URL had no params (D34):** Round-tripping only helps if the
+>    URL carried params; a hand-typed address carries none. Fixed: server
+>    supplies its own defaults (password, port, scale=true, view_only=true).
+> 6. **Zombie daemon (D35):** `status` reported "running" + QR for a web
+>    server that was torn down (`connect_timeout` fired, state.ready never
+>    cleared). Fixed: `_State.serving_stopped()` in a `finally`.
+>
+> **Also done:** QR in `status` output (terminal-free recovery).
+> **Raised file-size cap 200 → 250** (AGENTS.md, plugin, ROADMAP).
+>
+> **Still left in M6, unticked in the checklist below:**
+> - **Reconnect as a first-class path** — state machine unbuilt
+> - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
+> - **VNC port lockdown** (D7 — a requirement, not polish)
+> - **Quality setting lives in config** (exists but unread)
+> - **Rotation follows the device** (Known bugs #1)
+>
+> **Next up:** Implement `config.load()` — reads `config.toml` from disk
+> (plan in `docs/PLANS/config-load-toml.md`). Today it's a TODO that
+> returns defaults unconditionally, and a user-proposed `connect_timeout
+> = 5` was silently ignored, a real footgun.

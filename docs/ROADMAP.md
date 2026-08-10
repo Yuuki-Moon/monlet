@@ -25,47 +25,32 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **M6 — create-on-connect is LIVE `[x]` (2026-08-10, D30–D35).**
-> `make check` green at 289 tests. **User-verified on a real phone and
-> desktop browser:** QR scan works, manual-PIN path works, grey screen
-> gone on both paths, aspect ratio correct, streaming works. Viewport-only
-> guarantee intact on all paths (measured, not assumed — D33/D34).
+> **M6 — config.load() reads TOML from disk `[~]` (2026-08-10).**
+> `make check` green at 297 tests (+8 test_config.py; 289 → 297). `load()`
+> reads `~/.config/monlet/config.toml` (XDG) via stdlib `tomllib`, per-key
+> validation against the `Config` dataclass. Missing file → defaults
+> silently. Malformed/non-UTF-8 → one warning + defaults. Unknown key or
+> wrong type → warning for that key only, rest applied. Never crashes
+> (runs on the recovery path).
 >
-> **Six bugs found and fixed this session (2026-08-10), all live-verified
-> against the running daemon:**
+> **Side fixes:** Triple `config.load()` in `sizing.py` collapsed to one
+> local. Stale TODOs in `config.py:8` and `paths.py:7` corrected.
 >
-> 1. **on_ready timing (D30):** `on_ready` fired only after client connect,
->    making `monlet on` hang. Fixed: fires immediately after server start;
->    bridge port sent in `/control` reply.
-> 2. **Daemon-shutdown hang (D31):** `off` before any client blocked
->    `connect_timeout` (300s). Fixed: `asyncio.wait(FIRST_COMPLETED)`.
-> 3. **Bridge race (D32):** `/control` replied before websockify listened
->    → first load needed refresh. Fixed: `stream_ready` event.
-> 4. **PIN form dropped query params (D33):** HTML GET form replaces the
->    query string, so `scale`/`view_only` were lost → 1:1 rendering =
->    grey screen on a phone, input not suppressed. Fixed: form round-trips
->    params as hidden fields from a fixed allowlist.
-> 5. **Bare URL had no params (D34):** Round-tripping only helps if the
->    URL carried params; a hand-typed address carries none. Fixed: server
->    supplies its own defaults (password, port, scale=true, view_only=true).
-> 6. **Zombie daemon (D35):** `status` reported "running" + QR for a web
->    server that was torn down (`connect_timeout` fired, state.ready never
->    cleared). Fixed: `_State.serving_stopped()` in a `finally`.
->
-> **Also done:** QR in `status` output (terminal-free recovery).
-> **Raised file-size cap 200 → 250** (AGENTS.md, plugin, ROADMAP).
+> **Not yet user-verified against a real live daemon.** Check: write
+> `connect_timeout = 10` in `~/.config/monlet/config.toml`, run `monlet
+> on` — should exit in 10s instead of 300s. Check: port override and
+> unknown-key warnings.
 >
 > **Still left in M6, unticked in the checklist below:**
 > - **Reconnect as a first-class path** — state machine unbuilt
 > - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
 > - **VNC port lockdown** (D7 — a requirement, not polish)
-> - **Quality setting lives in config** (exists but unread)
+> - **Quality setting lives in config** (wired but unread — now feasible)
 > - **Rotation follows the device** (Known bugs #1)
 >
-> **Next up:** Implement `config.load()` — reads `config.toml` from disk
-> (plan in `docs/PLANS/config-load-toml.md`). Today it's a TODO that
-> returns defaults unconditionally, and a user-proposed `connect_timeout
-> = 5` was silently ignored, a real footgun.
+> **Next up:** Quality setting wiring (1-line change now that `load()`
+> works), or VNC port lockdown, or reconnect state machine — whichever
+> you prefer.
 
 ---
 
