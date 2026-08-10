@@ -62,18 +62,31 @@ HIDDEN_FIELDS_PLACEHOLDER
 _CARRIED_PARAMS = ("port", "password", "view_only", "scale", "host", "path")
 
 
-def _hidden_fields(query) -> str:
+def _hidden_fields(query, *, defaults: dict[str, str]) -> str:
     """Re-emit the connection params as hidden inputs, HTML-escaped.
 
-    Only a fixed allowlist is carried: an attacker-supplied query param
-    should not be able to inject arbitrary fields into this form.
+    Two sources, in priority order:
+      1. the request's own query string -- a QR-scanned URL that landed
+         here (e.g. wrong PIN) keeps exactly what it arrived with;
+      2. server-supplied defaults -- for a BARE hand-typed URL there is
+         nothing to round-trip, and only the server knows the VNC password
+         and the intended viewport settings.
+
+    Measured 2026-08-10: without (2), typing the URL by hand produced a
+    page with no password (noVNC prompt(), invisible on mobile) and
+    scale/view_only false (1:1 framebuffer = grey screen, and input not
+    suppressed).
+
+    Only a fixed allowlist is emitted: a hostile query param must not be
+    able to inject arbitrary fields into this form.
     """
     rows = []
     for name in _CARRIED_PARAMS:
-        value = query.get(name)
+        value = query.get(name) or defaults.get(name)
         if value:
             rows.append(
-                f'<input type="hidden" name="{name}" value="{escape(value, quote=True)}">'
+                f'<input type="hidden" name="{name}" '
+                f'value="{escape(str(value), quote=True)}">'
             )
     return "\n".join(rows)
 
@@ -97,7 +110,14 @@ def is_authenticated(request: web.Request, pin: str) -> bool:
     return False
 
 
-def make_handler(*, pin: str, remember_device: bool, novnc_dir):
+def make_handler(
+    *,
+    pin: str,
+    remember_device: bool,
+    novnc_dir,
+    vnc_password: str = "",
+    bridge_port: int | None = None,
+):
     """Build the aiohttp route handler for GET /vnc_lite.html.
 
     pin/remember_device/novnc_dir are captured in this closure rather than
@@ -105,10 +125,20 @@ def make_handler(*, pin: str, remember_device: bool, novnc_dir):
     per server -- important for tests, which start many short-lived servers
     with different PINs in the same process.
 
-    The PIN entry form re-emits the request's own connection params as
-    hidden fields (_hidden_fields), so nothing is lost when the user
-    submits it -- see _CARRIED_PARAMS for why that matters.
+    vnc_password/bridge_port are the server-side defaults the PIN form
+    falls back to when the incoming URL carried no params at all (a bare
+    hand-typed address). Only the server knows these; the user cannot be
+    expected to type them. See _hidden_fields.
     """
+    # Viewport defaults must match assets.client_url()'s -- "true" strings,
+    # never "false": vnc_lite.html's readQueryVariable does no boolean
+    # parsing, so any present-but-false value is truthy in JS and would
+    # silently defeat the viewport-only guarantee (see assets.py docstring).
+    form_defaults = {"view_only": "true", "scale": "true"}
+    if vnc_password:
+        form_defaults["password"] = vnc_password
+    if bridge_port is not None:
+        form_defaults["port"] = str(bridge_port)
 
     async def handle_vnc_lite(request: web.Request) -> web.Response:
         if is_authenticated(request, pin):
@@ -136,7 +166,8 @@ def make_handler(*, pin: str, remember_device: bool, novnc_dir):
 
         return web.Response(
             text=_ENTRY_FORM.replace(
-                "HIDDEN_FIELDS_PLACEHOLDER", _hidden_fields(request.query)
+                "HIDDEN_FIELDS_PLACEHOLDER",
+                _hidden_fields(request.query, defaults=form_defaults),
             ),
             content_type="text/html",
         )

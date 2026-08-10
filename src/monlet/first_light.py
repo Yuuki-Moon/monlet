@@ -138,6 +138,7 @@ async def run(
         on_client_report=_on_client_report,
         bridge_port=bridge_port,
         stream_ready=stream_ready,
+        vnc_password=CHANGEME_password,
     )
 
     # Build the URL now, before waiting for a client, so the daemon can

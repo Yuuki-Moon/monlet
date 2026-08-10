@@ -39,6 +39,7 @@ async def start(
     bridge_port: int | None = None,
     stream_ready=None,
     stream_ready_timeout: float = 15.0,
+    vnc_password: str = "",
 ) -> Server:
     """Start serving novnc/ and return a handle to the running server.
 
@@ -80,6 +81,8 @@ async def start(
             pin=pin,
             remember_device=remember_device,
             novnc_dir=novnc_dir,
+            vnc_password=vnc_password,
+            bridge_port=bridge_port,
         ),
     )
     if on_client_report is not None:

@@ -85,8 +85,7 @@ def test_bare_url_form_supplies_the_connection_params_itself():
                 "and the user sees a grey screen"
             )
             assert fields.get("view_only") == "true", (
-                "bare-url form has no view_only -- breaks the "
-                "viewport-only guarantee"
+                "bare-url form has no view_only -- breaks the viewport-only guarantee"
             )
             assert fields.get("port") == "6080"
         finally:
@@ -149,10 +148,7 @@ def test_url_supplied_params_win_over_server_defaults():
             bridge_port=6080,
         )
         try:
-            url = (
-                f"http://127.0.0.1:{server.port}/vnc_lite.html"
-                "?port=9999&scale=false"
-            )
+            url = f"http://127.0.0.1:{server.port}/vnc_lite.html?port=9999&scale=false"
             async with aiohttp.ClientSession() as session:
                 async with session.get(url) as resp:
                     html = await resp.text()
