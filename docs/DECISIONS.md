@@ -1069,3 +1069,67 @@ teardown was also exercised once and worked without incident.
   noticing the daemon PID was still alive. Isolated reproduction in
   Python confirmed the mechanism; the fix was validated in isolation
   before touching the real daemon code.
+
+## D32 — Wait for stream_ready before replying to /control (bridge race)
+
+- **Date:** 2026-08-10 · **Status:** Settled, implemented, **not yet
+  user-verified against a real tablet**
+- **Decision:** The `/control` handler (`capture/control.py`) now awaits
+  a `stream_ready` asyncio.Event before sending the size-report reply.
+  `first_light.py` creates the event at start, passes it through
+  `web.start()` → `control.make_handler()`, and sets it immediately after
+  `bridge_module.start()` returns. If `stream_ready` never fires (e.g.
+  `backend.create()` hung), the handler replies with an error after
+  `stream_ready_timeout` (15s default) rather than leaving the browser
+  hanging.
+  `stream_ready` defaults to `None` — every caller that does not pass it
+  gets the old immediate-reply behaviour, zero change.
+  - **Root cause:** commit d47162c (D27/D28) wired `/control` to reply
+    immediately after `on_client_report()` returned — but in the real
+    flow, `first_light.run()` was still inside `backend.create()` (which
+    polls for the output to appear, up to 10s) and had not yet called
+    `bridge_module.start()`. The browser, receiving the reply instantly,
+    tried to connect RFB on port 6080 before websockify existed.
+    Connection refused, shown as a noVNC error, fixed by a manual refresh.
+  - **Why the test suite didn't catch this:** every test uses
+    `FakeBridgeModule`, whose `start()` returns instantly — the race is
+    invisible to the test suite by construction. This class of bug
+    (timing between a real system process and a browser) can only be
+    caught by real-hardware testing.
+  - **Deliberately NOT a sleep/retry on the browser side:** retrying the
+    RFB connection from JS masks the underlying issue and turns a
+    well-understood wait into a polling loop that also masks OTHER
+    misbehaviour. A single, controlled server-side await with a timeout
+    is simpler and the root cause is one place.
+- **Rejected:** a client-side retry loop on the RFB connection;
+  moving `backend.create()`/`bridge_module.start()` into the `/control`
+  handler itself (would tangle the display seam into `capture/`); polling
+  with a fixed sleep (the bridge start takes variable time depending on
+  `krfb-virtualmonitor`'s own polling).
+- **Test-first:** 3 new tests in `tests/test_capture_control_ordering.py`
+  written and committed failing (`TypeError: unexpected keyword argument
+  'stream_ready'`), then implemented. All 280 existing tests pass.
+- **Source:** live-testing session (2026-08-10). The user reported "the
+  VNC only worked after I entered the page and refreshed it manually"
+  — the exact symptom predicted by the race mechanism. The same pattern
+  as D30/D31: the create-on-connect rewrite (d47162c) broke timing that
+  only real hardware could expose.
+
+## Note — orientation / rotation
+
+- **User request (2026-08-10):** when the tablet rotates, the virtual
+  monitor should resize to match — portrait phone → portrait monitor,
+  rotate → landscape monitor.
+- **Recorded as required, not yet planned.** `sizing.target_resolution()`
+  currently preserves whatever aspect ratio the client reports at connect
+  time (which is the *current* orientation). A rotation sends a new
+  `screen.width`/`screen.height` via the already-open `/control`
+  WebSocket — the pieces exist, but the resize-on-rotate state machine
+  (and its interaction with the still-unbuilt reconnect state machine)
+  need their own design session.
+- **Design question deferred:** should rotation signals travel back over
+  the `/control` WebSocket (it stays open after the size report when
+  `on_disconnect` is set), or should the browser report each rotation as
+  a fresh `/control` message? The former is already wired (the socket
+  stays open), but neither server nor client acts on anything after the
+  first report.
