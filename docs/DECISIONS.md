@@ -1215,4 +1215,63 @@ teardown was also exercised once and worked without incident.
 - Also discovered while investigating: `config.load()` is a TODO that
   returns defaults unconditionally — a user-proposed `connect_timeout =
   5` in `~/.config/monlet/config.toml` was silently ignored. Plan for
-  fixing this is in `docs/PLANS/config-load-toml.md`.
+   fixing this is in `docs/PLANS/config-load-toml.md`.
+
+## D36 — Rotation resize: destroy+create, not set_mode()
+
+- **Date:** 2026-08-10 · **Status:** Settled, implemented, **not yet
+  user-verified against a real tablet**
+- **Spike result:** `kscreen-doctor set_mode()` resizes the KDE output
+  correctly, but krfb-virtualmonitor does NOT update its VNC framebuffer
+  size on live resize, and does NOT report the new size even on a fresh
+  VNC connection after set_mode().  The VNC framebuffer is locked at
+  whatever `krfb-virtualmonitor --resolution WxH` was given at startup.
+  Nothing short of killing the process and starting a new one with the
+  new resolution will change it.
+- **Decision:** Rotation goes through `backend.destroy()` +
+  `backend.create(new_w, new_h)` — the same create-on-connect sequence,
+  re-run on rotation.  `backend.set_mode()` exists and works, but it is
+  not used for rotation (its callers remain `scripts/m4-verify.py` and
+  unit tests only).
+- **Flow:**
+  1. Client detects rotation (debounced `resize` event, 300ms, only
+     fires when `screen.width`/`screen.height` actually changed).
+  2. Client sends a new size report over the already-open `/control`
+     WebSocket (the same socket from the initial create-on-connect report).
+  3. Server (`capture/control.py`) dispatches to `on_resize()`.
+  4. Server (`first_light_helpers.make_resize_handler()`) compares new
+     resolution to current; if unchanged, no-op.
+  5. If changed: `bridge.stop()` → `backend.destroy()` →
+     `backend.create(new_w, new_h)` → `bridge.start()` → reply
+     `{"ok": true, "bridgePort": <port>}`.
+  6. Client receives reply, calls `location.reload()` to pick up the
+     new VNC framebuffer size with a fresh RFB connection.
+- **Why a page reload and not a noVNC reconnect:** `rfb.resizeSession`
+  depends on the VNC server supporting `SetDesktopSize` from clients,
+  which krfb-virtualmonitor does not (confirmed by the spike — the
+  framebuffer size never changes regardless of what kscreen-doctor does).
+  Creating a new `RFB(...)` object on the same page without reloading
+  is possible but adds JS complexity for zero functional difference —
+  the VNC re-handshake carries the same cost either way.
+- **Mutability for cross-callback state:** `bridge_handle` and
+  `current_size` are mutable containers (list and dict) so both
+  `run()` and the resize handler (called from the aiohttp server)
+  share the same objects.  Python closures cannot rebind variables in
+  the enclosing scope, so a one-element list is the simplest pattern.
+- **Tests:** 12 new tests — 7 in `test_capture_control_resize.py`
+  (server-side /control message dispatch) + 5 in
+  `test_first_light_helpers_resize.py` (destroy+create orchestration).
+  All use the same real-backend + fake-runner pattern as the rest of
+  the suite.
+- **Rejected:** wiring `on_disconnect` beyond the no-op lambda — the
+  reconnect state machine is deliberately a separate, larger session
+  (D29).  `on_disconnect` is passed only to keep the /control socket
+  open for resize messages.
+- **What the ROADMAP's "orientation / rotation" note (2026-08-10) now
+  resolves:** the design question of whether rotation signals travel
+  back over the /control WebSocket or as a fresh connection — answered
+  as the former, since the socket already stays open.  The question of
+  interaction with the reconnect state machine — answered as "they
+  share an open socket but rotation works even without the reconnect
+  machine being built, because a page reload is a fresh connect
+  regardless."

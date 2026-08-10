@@ -25,32 +25,33 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **M6 — config.load() reads TOML from disk `[~]` (2026-08-10).**
-> `make check` green at 297 tests (+8 test_config.py; 289 → 297). `load()`
-> reads `~/.config/monlet/config.toml` (XDG) via stdlib `tomllib`, per-key
-> validation against the `Config` dataclass. Missing file → defaults
-> silently. Malformed/non-UTF-8 → one warning + defaults. Unknown key or
-> wrong type → warning for that key only, rest applied. Never crashes
-> (runs on the recovery path).
+> **M6 — rotation resize `[~]` (2026-08-10).**
+> `make check` green at 309 tests (+12 rotation tests; 297 → 309).
+> Known bug #1 (orientation doesn't follow the device) is built and
+> auto-tested but **not yet human-verified against a real tablet**:
+> rotate mid-stream and confirm the monitor follows without a reload.
 >
-> **Side fixes:** Triple `config.load()` in `sizing.py` collapsed to one
-> local. Stale TODOs in `config.py:8` and `paths.py:7` corrected.
->
-> **Not yet user-verified against a real live daemon.** Check: write
-> `connect_timeout = 10` in `~/.config/monlet/config.toml`, run `monlet
-> on` — should exit in 10s instead of 300s. Check: port override and
-> unknown-key warnings.
+> **Design (D36):** kscreen-doctor set_mode() does NOT cause
+> krfb-virtualmonitor to update its VNC framebuffer — confirmed by
+> live spike. The rotation fix therefore goes through
+> destroy()+create() with the new resolution (same create-on-connect
+> sequence), not set_mode(). Client sends a new size report over the
+> already-open /control WebSocket; server stops the bridge, tears
+> down the backend, creates a fresh one at the new size, restarts the
+> bridge, and replies {"ok": true}; client reloads the page to pick
+> up the new VNC framebuffer.  Debounced at 300ms; only fires when
+> screen.width/height actually changed (on-screen keyboard does NOT
+> change screen dimensions, so it is naturally filtered out).
 >
 > **Still left in M6, unticked in the checklist below:**
 > - **Reconnect as a first-class path** — state machine unbuilt
 > - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
 > - **VNC port lockdown** (D7 — a requirement, not polish)
-> - **Quality setting lives in config** (wired but unread — now feasible)
-> - **Rotation follows the device** (Known bugs #1)
+> - **Quality setting lives in config** (wired but unread)
+> - **Cursor fix** (noVNC compositing, not cursor-shape encoding)
 >
-> **Next up:** Quality setting wiring (1-line change now that `load()`
-> works), or VNC port lockdown, or reconnect state machine — whichever
-> you prefer.
+> **Next up:** VNC port lockdown, or quality-setting wiring, or
+> reconnect state machine — whichever you prefer.
 
 ---
 
@@ -58,7 +59,7 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 | # | Bug | Found | Impact |
 |---|---|---|---|
-| 1 | **Rotation creates a portrait monitor that doesn't follow the device.** Connect in portrait → portrait virtual monitor; rotate to landscape → monitor stays portrait, viewport letterboxes. `sizing.py` preserves whatever `screen.width`/`screen.height` the browser reports at connect time. | 2026-08-10 | Coding-vertical use case works; landscape reading use case works; switching between them doesn't. Required feature, needing its own design session — interacts with the reconnect state machine (both are "the client's situation changed"). |
+| 1 | [~] **Rotation creates a portrait monitor that doesn't follow the device.** Connect in portrait → portrait virtual monitor; rotate to landscape → monitor stays portrait, viewport letterboxes. `sizing.py` preserves whatever `screen.width`/`screen.height` the browser reports at connect time. | 2026-08-10 | **Built and auto-tested (2026-08-10, D36) — not yet verified by a human against a real tablet.** Rotate mid-stream and confirm the monitor follows. Uses destroy+create (not set_mode()) because krfb-virtualmonitor does not update its VNC framebuffer on live kscreen-doctor resize (confirmed by spike). |
 
 ---
 
