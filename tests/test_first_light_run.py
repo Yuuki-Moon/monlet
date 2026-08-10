@@ -145,6 +145,49 @@ class TestRunOrdering:
         assert fake.calls == []
         assert fake.spawns == []
 
+    def test_web_server_is_started_exactly_once(self, monkeypatch):
+        """Duplicate start() calls are invisible at web_port=0 (each gets a
+        different ephemeral port), so the test suite passed on code that hit
+        OSError 98 (address already in use) at the real config port.  This
+        test counts start() calls directly rather than relying on port
+        collisions."""
+        monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+        fake = runner_that_finds_the_output()
+        fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
+        backend = backend_with(fake)
+
+        import monlet.capture.web as web_mod
+
+        real_start = web_mod.start
+        call_count = 0
+
+        async def counting_start(**kwargs):
+            nonlocal call_count
+            call_count += 1
+            return await real_start(**kwargs)
+
+        monkeypatch.setattr(web_mod, "start", counting_start)
+
+        async def scenario():
+            with pytest.raises(TimeoutError):
+                await first_light.run(
+                    backend=backend,
+                    runner=fake,
+                    bridge_module=_FakeBridgeModule(),
+                    width=1280,
+                    height=720,
+                    web_port=0,
+                    bridge_port=6080,
+                    vnc_port=5905,
+                    CHANGEME_password="CHANGEME1",
+                    stop_event=asyncio.Event(),
+                    remember_device=True,
+                    connect_timeout=0.01,
+                )
+
+        asyncio.run(scenario())
+        assert call_count == 1, f"web.start() called {call_count} times, expected 1"
+
 
 class _FakeBridgeModule:
     """Stands in for capture.bridge -- no real websockify is ever spawned.

@@ -131,40 +131,12 @@ async def run(
     # first load always needs a manual refresh.
     stream_ready = asyncio.Event()
 
-    server = await web_module.start(
-        host="0.0.0.0",
-        port=web_port,
-        pin=pin,
-        remember_device=remember_device,
-        on_client_report=_on_client_report,
-        bridge_port=bridge_port,
-        stream_ready=stream_ready,
-        vnc_password=CHANGEME_password,
-    )
-
-    # Build the URL now, before waiting for a client, so the daemon can
-    # report it over IPC and `monlet on` prints it immediately (D30).
-    # bridge_port is known up front -- websockify has not started yet, but
-    # it will bind to this exact port once the client reports its size.
-    # vnc_lite.html gets the bridge port from the /control reply; the
-    # query-param copy here is a fallback for old clients or when /control
-    # is unreachable.
-    url = assets.client_url(
-        host=lan_ip(),
-        web_port=server.port,
-        bridge_port=bridge_port,
-        password=CHANGEME_password,
-        pin=pin,
-    )
-    announce(
-        url=url,
-        pin=pin,
-        web_port=server.port,
-        on_ready=on_ready,
-        _on_server_ready=_on_server_ready,
-    )
-
-    bridge_handle: list = []  # [0] = Bridge | empty
+    # The resize handler (on_resize) must exist before web_module.start()
+    # so it can be injected into the /control route.  current_size is
+    # empty until the first create-on-connect populates it, so any resize
+    # that races the initial connect is safely guarded by the handler's
+    # own check for a populated current_size / non-empty bridge_ref.
+    bridge_handle: list = []  # [0] = Bridge handle or empty
     current_size: dict[str, int] = {}  # populated after first create
 
     on_resize = make_resize_handler(
@@ -188,6 +160,23 @@ async def run(
         bridge_port=bridge_port,
         stream_ready=stream_ready,
         vnc_password=CHANGEME_password,
+    )
+
+    # Build the URL now, before waiting for a client, so the daemon can
+    # report it over IPC and `monlet on` prints it immediately (D30).
+    url = assets.client_url(
+        host=lan_ip(),
+        web_port=server.port,
+        bridge_port=bridge_port,
+        password=CHANGEME_password,
+        pin=pin,
+    )
+    announce(
+        url=url,
+        pin=pin,
+        web_port=server.port,
+        on_ready=on_ready,
+        _on_server_ready=_on_server_ready,
     )
 
     try:
