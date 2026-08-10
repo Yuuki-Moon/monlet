@@ -798,3 +798,43 @@ teardown was also exercised once and worked without incident.
   (`.venv/bin/python -c "from monlet import qr; print(qr.render(...))"`),
   not against a real phone camera. Flagged as unverified rather than
   assumed to work.
+
+## D27 — Sizing math for create-on-connect: rounding and what devicePixelRatio means
+
+- **Date:** 2026-08-09 · **Status:** Settled, implemented, **not yet
+  user-verified against a real tablet**
+- **Decision:** `src/monlet/sizing.py` owns the two judgment calls that
+  `docs/BRIEF.md` §5.5 leaves open.
+  1. **Rounding rule:** "round to a sane mode" = round to the nearest
+     multiple of 8, floored at 8 so a degenerate report never produces a
+     0-pixel dimension. 8 was chosen over nearest-even (too coarse a
+     guarantee — nothing about evenness makes a mode "sane" for an encoder)
+     and over a fixed list of common resolutions (a judgment call about the
+     list, and it would distort unusual but real aspect ratios like 3:2).
+  2. **What devicePixelRatio means:** a browser's `screen.width`/`height`
+     are CSS (layout) pixels; physical pixels = CSS × DPR. The aspect ratio
+     is identical either way, but the physical size is what decides how many
+     pixels the screen can actually display. So `target_resolution()`
+     converts to physical pixels, keeps the physical aspect ratio, and never
+     produces a monitor whose long edge exceeds EITHER the device's own
+     physical long edge OR `max_long_edge` (1920) — whichever is smaller.
+     Result: a small tablet gets a small monitor (never overshoots its own
+     screen), a 4K tablet gets capped at 1920, and DPR is honored rather
+     than silently dropped.
+  A missing, zero, or negative client report returns the configured fallback
+  unchanged — those defaults are already sane, so no rounding mangles them.
+- **Why this shape:** BRIEF §5.5 says both things ("round to a sane mode",
+  "cap the long edge at 1920") but not the algorithm. The two-sided cap
+  (device edge vs. configured cap) is the literal reading of "never encode
+  more pixels than a tablet can show" — encoding 1920-wide frames for a
+  physical 800×480 screen would waste bandwidth scaling down at the client.
+- **Rejected:** nearest-even rounding; snapping to a fixed resolution list;
+  ignoring DPR entirely; always scaling up to 1920 regardless of screen
+  size.
+- **Test-first:** `tests/test_sizing.py` written before `sizing.py` existed,
+  confirmed it would fail (`ImportError: cannot import name 'sizing'`), then
+  implemented. `make check` green afterward, 262 tests (was 252).
+- **Source:** this session's plan, agreed with the user before writing tests
+  — the rounding rule was the one open question put to the user, chosen over
+  the two alternatives. Not yet verified against a real tablet's reported
+  screen size.
