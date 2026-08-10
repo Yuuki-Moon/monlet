@@ -44,6 +44,7 @@ def make_handler(
     *,
     pin: str,
     on_client_report: Callable[[int, int, float], dict],
+    on_resize: Callable[[int, int, float], dict] | None = None,
     on_disconnect: Callable[[], None] | None = None,
     bridge_port: int | None = None,
     stream_ready: asyncio.Event | None = None,
@@ -78,6 +79,16 @@ def make_handler(
     stream_ready_timeout: if stream_ready is provided but never fires
     (e.g. backend.create() hung), reply with an error after this many
     seconds rather than leaving the browser hanging.
+
+    on_resize(width, height, devicePixelRatio) -> dict: optional.
+    After the initial size report, the socket stays open to receive
+    subsequent size reports — each one means the device rotated (or
+    some other event changed screen.width/height).  The callback's
+    return value is sent back to the client as a reply.  A malformed
+    message is reported as an error but does NOT close the socket —
+    the stream survives one bad frame.  When None (the default, and
+    every caller before this session), subsequent messages are
+    silently discarded — zero behaviour change.
 
     on_disconnect() -> None: optional, no arguments -- this session's job
     is only to say "the client is gone", not why (clean tab close vs.
@@ -163,22 +174,58 @@ def make_handler(
 
         await ws.send_json(result)
 
-        if on_disconnect is None:
-            # Old behaviour, unchanged: nothing downstream cares whether
-            # this client is still there, so there is nothing to keep the
-            # socket open for.
+        # Keep the socket open if any post-reply callback needs it.
+        # on_resize receives subsequent size reports that mean the
+        # device rotated; on_disconnect fires when the client leaves.
+        if on_resize is None and on_disconnect is None:
             await ws.close()
             return ws
 
-        # Keep the socket open and wait for it to close on its own --
-        # that's the "client is gone" signal. async for stops as soon as
-        # aiohttp reports CLOSE/CLOSING/CLOSED/ERROR, so nothing here has
-        # to inspect message types itself. Anything the client sends after
-        # the report (there is nothing today, but a future heartbeat could
-        # land here later) is simply ignored, not an error.
+        # Loop on every message the client sends after the initial
+        # report.  Valid resize reports are dispatched to on_resize;
+        # everything else is silently ignored or reported as an error
+        # without closing the socket -- one bad message must not kill
+        # the stream.
         async for _msg in ws:
-            pass
-        on_disconnect()
+            if on_resize is None or _msg.type != web.WSMsgType.TEXT:
+                continue
+
+            try:
+                data = json.loads(_msg.data)
+                cw = data["width"]
+                ch = data["height"]
+                dpr = data["devicePixelRatio"]
+                if not (isinstance(cw, int) and cw > 0):
+                    raise ValueError("width must be a positive integer")
+                if not (isinstance(ch, int) and ch > 0):
+                    raise ValueError("height must be a positive integer")
+                if not (isinstance(dpr, (int, float)) and dpr > 0):
+                    raise ValueError("devicePixelRatio must be a positive number")
+            except (json.JSONDecodeError, KeyError, ValueError) as exc:
+                try:
+                    await ws.send_json({"ok": False, "error": str(exc)})
+                except ConnectionError:
+                    break
+                continue
+
+            try:
+                reply = on_resize(cw, ch, float(dpr))
+            except Exception as exc:
+                try:
+                    await ws.send_json({"ok": False, "error": str(exc)})
+                except ConnectionError:
+                    break
+                continue
+
+            if not isinstance(reply, dict):
+                reply = {"ok": True}
+            try:
+                await ws.send_json(reply)
+            except ConnectionError:
+                break
+
+        if on_disconnect is not None:
+            on_disconnect()
         return ws
 
     return handle_control

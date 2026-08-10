@@ -35,6 +35,7 @@ async def start(
     pin: str,
     remember_device: bool,
     on_client_report=None,
+    on_resize=None,
     on_disconnect=None,
     bridge_port: int | None = None,
     stream_ready=None,
@@ -59,6 +60,11 @@ async def start(
     and every existing caller's current value), the route is not registered
     at all -- the web server behaves exactly as it did before this
     parameter existed, zero change to any existing flow.
+
+    on_resize(width, height, devicePixelRatio) -> dict: optional, only
+    meaningful alongside on_client_report. Subsequent size reports over the
+    same /control WebSocket — each one means the device rotated. Passed
+    straight through to control.make_handler().
 
     on_disconnect() -> None: optional, only meaningful when on_client_report
     is also provided (there is no /control route to keep open otherwise).
@@ -91,6 +97,7 @@ async def start(
             control.make_handler(
                 pin=pin,
                 on_client_report=on_client_report,
+                on_resize=on_resize,
                 on_disconnect=on_disconnect,
                 bridge_port=bridge_port,
                 stream_ready=stream_ready,
