@@ -1,5 +1,7 @@
 # monlet
 
+![monlet banner](banner.png)
+
 Turn a phone or tablet's web browser into a **wireless second monitor** for
 KDE Plasma, over your local network.
 
