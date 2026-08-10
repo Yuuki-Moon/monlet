@@ -75,6 +75,10 @@ def make_daemon_coro(socket_path, backend, fake_runner, bridge_module):
             vnc_port=5905,
             CHANGEME_password="CHANGEME1",
             remember_device=True,
+            # Near-immediate timeout in tests: no real client ever connects,
+            # so we want the daemon to report the timeout quickly rather than
+            # hang for the default 300s. create-on-connect (M6).
+            connect_timeout=0.1,
         )
 
     return coro

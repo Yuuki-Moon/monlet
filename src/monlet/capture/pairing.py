@@ -51,6 +51,25 @@ _ENTRY_FORM = """<!DOCTYPE html>
 """
 
 
+def is_authenticated(request: web.Request, pin: str) -> bool:
+    """True if the request carries a valid token cookie or PIN query param.
+
+    Extracted so the create-on-connect control channel (capture/control.py)
+    can reuse the same auth logic without duplicating it -- two copies of the
+    same security check are how these things quietly drift apart. The
+    cookie-minting on successful PIN pairing is deliberately NOT here: the
+    control channel has no reason to mint a cookie, and that logic is specific
+    to /vnc_lite.html's pairing flow.
+    """
+    presented_token = request.cookies.get(COOKIE_NAME)
+    if auth.check_token(presented_token, auth.load_token()):
+        return True
+    presented_pin = request.query.get("pin", "")
+    if auth.check_pin(presented_pin, pin):
+        return True
+    return False
+
+
 def make_handler(*, pin: str, remember_device: bool, novnc_dir):
     """Build the aiohttp route handler for GET /vnc_lite.html.
 
@@ -61,24 +80,27 @@ def make_handler(*, pin: str, remember_device: bool, novnc_dir):
     """
 
     async def handle_vnc_lite(request: web.Request) -> web.Response:
-        presented_token = request.cookies.get(COOKIE_NAME)
-        if auth.check_token(presented_token, auth.load_token()):
-            return web.FileResponse(novnc_dir / "vnc_lite.html")
-
-        presented_pin = request.query.get("pin", "")
-        if auth.check_pin(presented_pin, pin):
+        if is_authenticated(request, pin):
             response = web.FileResponse(novnc_dir / "vnc_lite.html")
-            if remember_device:
-                token = auth.generate_token()
-                auth.store_token(token)
-                response.set_cookie(
-                    COOKIE_NAME,
-                    token,
-                    httponly=True,
-                    samesite="Lax",
-                    path="/",
-                    max_age=COOKIE_MAX_AGE,
-                )
+            # Mint a cookie only on the PIN path (the remembered-device
+            # cookie path already has one). is_authenticated() confirms
+            # the PIN matched; we need to check separately whether this
+            # was the PIN path rather than the cookie path, so we don't
+            # mint a new token every time a remembered device reconnects.
+            presented_token = request.cookies.get(COOKIE_NAME)
+            if not auth.check_token(presented_token, auth.load_token()):
+                # This was the PIN path -- a fresh pairing.
+                if remember_device:
+                    token = auth.generate_token()
+                    auth.store_token(token)
+                    response.set_cookie(
+                        COOKIE_NAME,
+                        token,
+                        httponly=True,
+                        samesite="Lax",
+                        path="/",
+                        max_age=COOKIE_MAX_AGE,
+                    )
             return response
 
         return web.Response(text=_ENTRY_FORM, content_type="text/html")

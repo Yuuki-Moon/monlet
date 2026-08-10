@@ -126,6 +126,74 @@
         document.getElementById('sendCtrlAltDelButton')
             .onclick = sendCtrlAltDel;
 
+        // --- monlet create-on-connect control channel ---
+        // Reports the tablet's screen size so the server can create
+        // the virtual monitor at the right aspect ratio BEFORE the
+        // RFB framebuffer stream starts (docs/BRIEF.md Sec5.5).
+        // The /control WebSocket lives on the same origin as this
+        // page, not the bridge -- so it inherits the PIN (query
+        // param) and device-token cookie from this request.
+        // Always falls through gracefully -- a missing /control route
+        // (old daemon) or a network blip must never prevent the RFB
+        // connection from starting.
+        async function reportScreenSize() {
+            const pin = readQueryVariable('pin', '');
+            const wsProto = window.location.protocol === 'https:'
+                ? 'wss' : 'ws';
+            let ctrlUrl = wsProto + '://' + window.location.hostname;
+            if (window.location.port) {
+                ctrlUrl += ':' + window.location.port;
+            }
+            ctrlUrl += '/control';
+            if (pin) {
+                ctrlUrl += '?pin=' + encodeURIComponent(pin);
+            }
+
+            const TIMEOUT = 10000; // generous -- server-side is the real backstop
+            let settled = false;  // onclose fires after onerror, guard once
+
+            try {
+                const ws = new WebSocket(ctrlUrl);
+                const timeoutId = setTimeout(function () {
+                    if (!settled) { settled = true; ws.close(); }
+                }, TIMEOUT);
+
+                await new Promise(function (resolve) {
+                    ws.onopen = function () {
+                        ws.send(JSON.stringify({
+                            width: screen.width,
+                            height: screen.height,
+                            devicePixelRatio: window.devicePixelRatio,
+                        }));
+                    };
+                    ws.onmessage = function (e) {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timeoutId);
+                        try { JSON.parse(e.data); } catch (_) { /* ignore */ }
+                        ws.close();
+                        resolve();
+                    };
+                    ws.onerror = function () {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timeoutId);
+                        ws.close();
+                        resolve();
+                    };
+                    ws.onclose = function () {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timeoutId);
+                        resolve();
+                    };
+                });
+            } catch (_) {
+                // WebSocket constructor threw -- old browser or
+                // malformed URL. Fall through to connect RFB.
+            }
+        }
+
         // Read parameters specified in the URL query string
         // By default, use the host and port of server that served this file
         const host = readQueryVariable('host', window.location.hostname);
@@ -138,6 +206,11 @@
         // v v v         v v v
 
         status("Connecting");
+
+        // Report screen size before the RFB stream starts so the
+        // virtual monitor is created at the right aspect ratio
+        // (monlet create-on-connect, docs/BRIEF.md Sec5.5).
+        await reportScreenSize();
 
         // Build the websocket URL used to connect
         let url;

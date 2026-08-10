@@ -30,17 +30,6 @@ BRIDGE_PORT = 6080
 VNC_PORT = 5905
 
 
-def _client_size_to_resolution() -> tuple[int, int]:
-    """The starting resolution, until a real client reports its own (M6).
-
-    Uses config.py's existing fallback_width/height rather than inventing a
-    new pair of numbers -- those fields exist for exactly this "the client
-    hasn't told us yet" case, docs/BRIEF.md §5.5.
-    """
-    cfg = config.load()
-    return cfg.fallback_width, cfg.fallback_height
-
-
 async def _async_main() -> None:
     """Wires the real pieces together: real backend, real Runner, SIGINT."""
     try:
@@ -51,13 +40,8 @@ async def _async_main() -> None:
     runner = Runner()
     CHANGEME_password = first_light.generate_password()
     backend = backend_class(runner=runner, port=VNC_PORT, password=CHANGEME_password)
-    width, height = _client_size_to_resolution()
+    cfg = config.load()
 
-    # The verified way to make Ctrl+C tear down cleanly under asyncio: a
-    # bare try/except KeyboardInterrupt around asyncio.run() does NOT work
-    # reliably (confirmed by hand -- SIGINT during asyncio.sleep() left the
-    # process running). A signal handler that sets an asyncio.Event, waited
-    # on with `await`, does.
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, stop_event.set)
@@ -66,14 +50,15 @@ async def _async_main() -> None:
         backend=backend,
         runner=runner,
         bridge_module=bridge_module,
-        width=width,
-        height=height,
-        web_port=config.load().port,
+        width=cfg.fallback_width,
+        height=cfg.fallback_height,
+        web_port=cfg.port,
         bridge_port=BRIDGE_PORT,
         vnc_port=VNC_PORT,
         CHANGEME_password=CHANGEME_password,
         stop_event=stop_event,
-        remember_device=config.load().remember_device,
+        remember_device=cfg.remember_device,
+        connect_timeout=cfg.connect_timeout,
     )
 
 
@@ -91,3 +76,9 @@ def cmd_first_light() -> int:
     except first_light.FirstLightError as exc:
         print(exc, file=sys.stderr)
         return 1
+    except TimeoutError:
+        print(
+            "No client connected in time. Nothing was created -- "
+            "run `monlet on` again when ready."
+        )
+        return 0

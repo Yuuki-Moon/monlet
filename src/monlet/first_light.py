@@ -1,100 +1,45 @@
-"""first_light — M4.5's one-command, foreground, no-daemon end-to-end path.
+"""first_light — the create-on-connect orchestrator (M6, formerly M4.5).
 
-Originally "no daemon, no tray, no QR, no PIN, no polish" (docs/ROADMAP.md
-M4.5) -- correcting that in place now that it's stale three times over: the
-QR code landed in M6 (D26), this file prints a PIN, and (as of this
-session) that PIN is no longer cosmetic -- capture/pairing.py actually
-checks it. What's still true from the original description: no daemon, no
-tray, no polish. One foreground command that creates the monitor, serves
-the client page, prints a URL, and tears everything down on Ctrl+C.
-Everything here gets replaced or absorbed by M5 (the daemon) and M6 (the
-real web server) -- it exists only to prove the whole chain works
-end-to-end before building the polished version on top of it.
+Eager creation (M4.5/M5) is gone. `run()` now waits for a browser to
+report its screen size over /control (capture/control.py) BEFORE calling
+backend.create() -- the virtual monitor is sized to the tablet's actual
+screen via sizing.py, not created at a fixed fallback resolution. If no
+client connects within connect_timeout, nothing is ever created and the
+function raises TimeoutError (caught by first_light_cli.py for a clean
+exit-0 message, or daemon.py to report via status).
 
-ORDER MATTERS, and mirrors kde_wayland.py's own safety rule at one level up:
-  1. Check the backend is available -- before touching ANYTHING.
-  2. Print the D7 warning (the raw VNC port is LAN-reachable; see below).
-  3. Generate this run's PIN -- before the web server starts, since
-     capture/pairing.py's gate needs it from the moment the server is
-     reachable at all.
-  4. Start the web server -- no display mutation yet.
-  5. backend.create() -- writes its own snapshot before mutating (D19).
-  6. Start the bridge.
-  7. Print the URL, wait for Ctrl+C.
-  8. ALWAYS tear down in reverse: bridge, then backend, then web server --
-     in a finally block, so a failure partway through still cleans up
-     everything that did start.
+ORDER MATTERS, mirrors kde_wayland.py's safety rule:
+  1. Backend availability check -- before touching ANYTHING.
+  2. D7 warning (raw VNC port).
+  3. Generate PIN -- before web server starts.
+  4. Start web server (including /control with injected callback).
+  5. Wait for client report OR connect_timeout.
+  6. If client reports: sizing.py → backend.create() → bridge →
+     print/QR/PIN → on_ready → await stop_event.
+  7. ALWAYS tear down in reverse: bridge, then backend, then web server.
 
-docs/DECISIONS.md D7 (not yet fixed, tracked as a known gap): krfb-
-virtualmonitor has no bind-address option and always listens on 0.0.0.0 --
-reachable from the whole LAN, protected only by the 8-char VNC password
-(D8). First Light prints an explicit warning naming the port rather than
-silently proceeding. The real fix is scoped to M6.
-
-The pieces that wire this to a REAL backend, REAL Runner and SIGINT --
-cmd_first_light(), called from cli.py -- live in first_light_cli.py, split
-out purely to keep this file under the project's 200-line cap. The fixed,
-printed warning/hint strings (d7_warning, firewall_hint) live in
-messages.py, split out for the same reason once PIN display pushed this
-file over the cap (docs/ROADMAP.md M6). This file holds only what's
-directly unit-tested: the pure helpers and the run()
-orchestrator, which takes everything as injected arguments so it never has
-to know whether it's talking to a real backend or a fake one.
+Pure helpers (lan_ip, generate_password) moved to first_light_helpers.py
+to keep this file under the 200-line cap.
 """
 
 from __future__ import annotations
 
 import asyncio
-import secrets
-import socket
 
-from . import auth, qr
+from . import auth, qr, sizing
 from .capture import assets
 from .capture import web as web_module
 from .display.base import DisplayBackend
+from .first_light_helpers import (  # noqa: F401 — re-exported for first_light_cli.py
+    generate_password,
+    lan_ip,
+)
 from .messages import d7_warning, firewall_hint
 from .runner import Runner
 
 
 class FirstLightError(Exception):
     """Raised when First Light cannot start at all. Never raised mid-run."""
-
-
-def lan_ip() -> str:
-    """This machine's LAN-facing IP address, for the URL a tablet opens.
-
-    127.0.0.1 (used everywhere else in this codebase for loopback-only
-    hops) is useless here -- the tablet is a different device and needs an
-    address it can actually route to.
-
-    The UDP "connect" trick: connecting a UDP socket never actually sends a
-    packet, it just asks the kernel to pick which local interface WOULD be
-    used to reach that address, and getsockname() reports it. 8.8.8.8 is
-    just a stable, always-routable address for this purpose -- nothing is
-    ever sent to it. Falls back to loopback if there's no route at all
-    (e.g. no network interface up), which at least fails obviously rather
-    than crashing First Light entirely.
-    """
-    try:
-        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            probe.connect(("8.8.8.8", 80))
-            return probe.getsockname()[0]
-        finally:
-            probe.close()
-    except OSError:
-        return "127.0.0.1"
-
-
-def generate_password() -> str:
-    """A random, throwaway VNC password. Capped at 8 chars -- see D8.
-
-    Generated fresh every run, never shown as if it were a real secret the
-    user should remember (D8: it is an internal implementation detail, and
-    VNC's classic auth silently truncates past 8 characters regardless of
-    how long a value is generated).
-    """
-    return secrets.token_urlsafe(8)[:8]
 
 
 async def run(
@@ -110,9 +55,22 @@ async def run(
     CHANGEME_password: str,
     stop_event: asyncio.Event,
     remember_device: bool,
+    connect_timeout: int = 300,
     on_ready=None,
+    _on_server_ready=None,
 ) -> None:
-    """Run First Light until stop_event is set. Always tears down cleanly.
+    """Run First Light until stop_event is set, or until no client connects.
+
+    Creates the virtual monitor ONLY after a browser reports its screen size
+    over the /control WebSocket (docs/BRIEF.md §5.5 — create-on-connect).
+    If no client connects before connect_timeout seconds, the function
+    returns cleanly without ever calling backend.create().
+
+    width/height are the fallback resolution, used only when a client does
+    report and sizing.target_resolution() needs a default (the actual
+    sizing math lives in sizing.py, not here). The function itself never
+    creates a monitor at the fallback resolution — it either sizes to the
+    client's report or exits before touching the display at all.
 
     bridge_module is capture.bridge in real use, and a fake in tests (see
     tests/test_first_light_run.py) -- injected rather than imported
@@ -127,6 +85,11 @@ async def run(
     remember_device: whether a successful PIN pairing should mint a durable
     device token (docs/BRIEF.md Sec5.6) -- required, no default, same as
     CHANGEME_password. Callers pass config.load().remember_device.
+
+    connect_timeout: seconds to wait for a client to report its screen size
+    before giving up (docs/BRIEF.md §5.7). Default matches config.py's
+    connect_timeout. Callers (daemon_cli.py, first_light_cli.py) pass the
+    configured value.
 
     on_ready(url, pin) is an optional callback, invoked once the client URL
     and pairing PIN are known, right before waiting on stop_event.
@@ -150,12 +113,39 @@ async def run(
     # reachable at all, docs/ROADMAP.md M6.
     pin = auth.generate_pin()
 
+    # The /control WebSocket (capture/control.py) calls _on_client_report
+    # when a browser sends its screen size. client_ready signals this
+    # function that it is time to create the monitor.
+    client_ready = asyncio.Event()
+    client_size: dict[str, int | float] = {}
+
+    def _on_client_report(cw: int, ch: int, dpr: float) -> dict:
+        client_size["width"] = cw
+        client_size["height"] = ch
+        client_size["dpr"] = dpr
+        client_ready.set()
+        return {"ok": True}
+
     server = await web_module.start(
-        host="0.0.0.0", port=web_port, pin=pin, remember_device=remember_device
+        host="0.0.0.0",
+        port=web_port,
+        pin=pin,
+        remember_device=remember_device,
+        on_client_report=_on_client_report,
     )
+
+    if _on_server_ready is not None:
+        _on_server_ready(server.port, pin)
     bridge_handle = None
     try:
-        backend.create(width, height)
+        await asyncio.wait_for(client_ready.wait(), timeout=connect_timeout)
+
+        target_w, target_h = sizing.target_resolution(
+            client_width=client_size["width"],
+            client_height=client_size["height"],
+            device_pixel_ratio=client_size["dpr"],
+        )
+        backend.create(target_w, target_h)
 
         bridge_handle = bridge_module.start(
             runner, bridge_port=bridge_port, vnc_port=vnc_port

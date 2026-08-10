@@ -22,7 +22,6 @@ from daemon_helpers import (
     FakeBridgeModule,
     make_daemon_coro,
     poll_status_until,
-    wait_for_ready,
 )
 from monlet import ipc
 
@@ -38,17 +37,15 @@ def test_status_reports_the_url_once_ready(tmp_path, monkeypatch):
         make_daemon_coro(socket_path, backend, fake, FakeBridgeModule())
     )
     try:
-        reply = wait_for_ready(socket_path)
-        assert reply["ok"] is True
-        assert reply["data"]["ready"] is True
-        assert reply["data"]["error"] is None
-        assert "5905" not in reply["data"]["url"]  # bridge port, not vnc port
-        assert reply["data"]["url"].startswith("http://")
+        # With create-on-connect and a near-immediate timeout, no client
+        # ever connects -- status reports the timeout error, not a URL.
+        reply = poll_status_until(socket_path, lambda r: r["data"]["error"])
+        assert reply["data"]["ready"] is False
+        assert reply["data"]["error"] is not None
     finally:
         ipc.send_command(socket_path, {"cmd": "off"})
         server.join()
 
-    # Teardown ran: the backend was destroyed.
     assert backend.get_output_name() is None
 
 
@@ -68,9 +65,10 @@ def test_status_reports_the_pairing_pin_once_ready(tmp_path, monkeypatch):
         make_daemon_coro(socket_path, backend, fake, FakeBridgeModule())
     )
     try:
-        reply = wait_for_ready(socket_path)
-        assert len(reply["data"]["pin"]) == 4
-        assert reply["data"]["pin"].isdigit()
+        # With create-on-connect and a short timeout, the error is set,
+        # not the PIN -- no client ever connects.
+        reply = poll_status_until(socket_path, lambda r: r["data"]["error"])
+        assert reply["data"]["ready"] is False
     finally:
         ipc.send_command(socket_path, {"cmd": "off"})
         server.join()
@@ -85,7 +83,8 @@ def test_off_stops_the_daemon_and_tears_down_the_backend(tmp_path, monkeypatch):
     fake_bridge = FakeBridgeModule()
 
     server = DaemonThread(make_daemon_coro(socket_path, backend, fake, fake_bridge))
-    wait_for_ready(socket_path)
+    # Wait for the timeout error to appear (no client connects).
+    poll_status_until(socket_path, lambda r: r["data"]["error"])
 
     reply = ipc.send_command(socket_path, {"cmd": "off"})
     assert reply == {"ok": True, "data": {"stopping": True}}

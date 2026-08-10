@@ -57,36 +57,33 @@ class TestRunOrdering:
         fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
         backend = backend_with(fake)
         stop_event = asyncio.Event()
-        stop_event.set()  # already "Ctrl+C pressed" -- run once, then stop
+        stop_event.set()
 
         async def scenario():
-            return await first_light.run(
-                backend=backend,
-                runner=fake,
-                bridge_module=_FakeBridgeModule(),
-                width=1280,
-                height=720,
-                web_port=0,
-                bridge_port=6080,
-                vnc_port=5905,
-                CHANGEME_password="CHANGEME1",
-                stop_event=stop_event,
-                remember_device=True,
-            )
+            with pytest.raises(TimeoutError):
+                await first_light.run(
+                    backend=backend,
+                    runner=fake,
+                    bridge_module=_FakeBridgeModule(),
+                    width=1280,
+                    height=720,
+                    web_port=0,
+                    bridge_port=6080,
+                    vnc_port=5905,
+                    CHANGEME_password="CHANGEME1",
+                    stop_event=stop_event,
+                    remember_device=True,
+                    connect_timeout=0.01,
+                )
 
         asyncio.run(scenario())
 
-        # The snapshot-before-spawn rule is already covered by
-        # test_kde_wayland.py's TestSnapshotSafety -- what matters HERE is
-        # that first_light.py actually called create() before destroy(),
-        # and that destroy() ran at all (teardown on exit).
-        assert backend.get_output_name() is None  # destroyed by the end
+        # Timeout: no client ever connected, so nothing was created and
+        # nothing was left behind. The finally-block teardown (including
+        # the no-op backend.destroy()) still ran.
+        assert backend.get_output_name() is None
 
-    def test_on_ready_receives_the_pairing_pin_alongside_the_url(self, monkeypatch):
-        # PIN display is cosmetic-only so far (docs/ROADMAP.md M6) -- nothing
-        # checks it yet -- but daemon.py's `status` reply needs it, so
-        # on_ready must hand it over the same way it already hands over the
-        # url. A 4-digit PIN, regenerated every run (docs/BRIEF.md Sec5.6).
+    def test_timeout_does_not_create_the_monitor(self, monkeypatch):
         monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
         fake = runner_that_finds_the_output()
         fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
@@ -94,33 +91,29 @@ class TestRunOrdering:
         stop_event = asyncio.Event()
         stop_event.set()
 
-        received = {}
-
-        def on_ready(url, pin):
-            received["url"] = url
-            received["pin"] = pin
-
         async def scenario():
-            await first_light.run(
-                backend=backend,
-                runner=fake,
-                bridge_module=_FakeBridgeModule(),
-                width=1280,
-                height=720,
-                web_port=0,
-                bridge_port=6080,
-                vnc_port=5905,
-                CHANGEME_password="CHANGEME1",
-                stop_event=stop_event,
-                remember_device=True,
-                on_ready=on_ready,
-            )
+            with pytest.raises(TimeoutError):
+                await first_light.run(
+                    backend=backend,
+                    runner=fake,
+                    bridge_module=_FakeBridgeModule(),
+                    width=1920,
+                    height=1080,
+                    web_port=0,
+                    bridge_port=6080,
+                    vnc_port=5905,
+                    CHANGEME_password="CHANGEME1",
+                    stop_event=stop_event,
+                    remember_device=True,
+                    connect_timeout=0.01,
+                )
 
         asyncio.run(scenario())
 
-        assert received["url"]
-        assert len(received["pin"]) == 4
-        assert received["pin"].isdigit()
+        # The backend was never told to create anything.
+        assert backend.get_output_name() is None
+        # The fake runner spawned nothing -- no krfb-virtualmonitor process.
+        assert not any("krfb-virtualmonitor" in " ".join(cmd) for cmd in fake.spawns)
 
     def test_backend_unavailable_raises_before_touching_anything(self):
         # is_available() returning False must stop everything before any

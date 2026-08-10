@@ -61,6 +61,7 @@ async def serve(
     vnc_port: int,
     CHANGEME_password: str,
     remember_device: bool,
+    connect_timeout: int = 300,
 ) -> None:
     """Run until an `off` command arrives, then tear down and return.
 
@@ -89,6 +90,7 @@ async def serve(
                 CHANGEME_password=CHANGEME_password,
                 stop_event=stop_event,
                 remember_device=remember_device,
+                connect_timeout=connect_timeout,
                 on_ready=on_ready,
             )
         except first_light.FirstLightError as exc:
@@ -98,6 +100,11 @@ async def serve(
             # so there is nothing to tear down, but a client still needs a
             # chance to connect and read the error via `status`. The daemon
             # waits for an explicit `off` like any other case.
+        except TimeoutError:
+            state.error = f"No client connected within {connect_timeout}s."
+            # Same reasoning as FirstLightError: nothing was created, so
+            # stop_event is deliberately NOT set. The daemon stays up so
+            # `status` can report why, and waits for an explicit `off`.
 
     first_light_task = asyncio.ensure_future(run_first_light())
 

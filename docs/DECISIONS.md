@@ -836,5 +836,59 @@ teardown was also exercised once and worked without incident.
   implemented. `make check` green afterward, 262 tests (was 252).
 - **Source:** this session's plan, agreed with the user before writing tests
   — the rounding rule was the one open question put to the user, chosen over
-  the two alternatives. Not yet verified against a real tablet's reported
-  screen size.
+   the two alternatives. Not yet verified against a real tablet's reported
+   screen size.
+
+## D28 — create-on-connect control channel: WebSocket over POST, message schema, auth reuse
+
+- **Date:** 2026-08-09 · **Status:** Settled, implemented, **not yet
+  user-verified against a real tablet**
+- **Decision:** `src/monlet/capture/control.py` implements the "small
+  control channel" from `docs/BRIEF.md` §5.5 as a WebSocket route,
+  `GET /control`. The browser opens it after authenticating on
+  `/vnc_lite.html` and sends exactly one JSON message:
+  `{"width": int, "height": int, "devicePixelRatio": float}`. The server
+  validates it, calls an injected `on_client_report` callback, and sends
+  its return value back, then closes the WebSocket.
+  - **Why WebSocket over POST:** the WebSocket is the natural channel for
+    the browser-to-daemon size report — it carries auth cookies and JSON
+    natively. The same connection can later be kept open (not yet wired)
+    to give the daemon a live "browser is still here" signal for the
+    reconnect-timeout logic (`docs/BRIEF.md` §5.7). Today it closes after
+    the reply, because the daemon's reconnect handling (session 2 of
+    create-on-connect) doesn't exist yet.
+  - **Auth reuse:** the route calls `pairing.is_authenticated()` — the same
+    cookie-then-PIN check extracted from `make_handler()` in this session —
+    rather than inventing a second scheme. Two copies of the same security
+    check are how these things quietly drift apart.
+  - **Opt-in only:** `capture/web.py`'s `start()` gains an optional
+    `on_client_report` keyword argument (default `None`). The `/control`
+    route is only registered when it's provided. Every existing caller
+    (`first_light.py`, `daemon_cli.py`, all current tests) passes nothing
+    and is completely unaffected — zero call-site churn, zero behavior
+    change for anything that exists today.
+  - **Schema validation:** width/height must be positive integers;
+    devicePixelRatio must be positive. Malformed messages get
+    `{"ok": false, "error": "..."}` and never reach the callback. A
+    callback that raises also gets caught and sent back as an error —
+    one bad client/bad callback must never crash the server.
+  - **Deliberately NOT built yet:** `vnc_lite.html` (the vendored file)
+    has no JS to open `/control`; `first_light.py`'s `run()` still creates
+    the monitor eagerly; `daemon.py`'s state machine is still the M5 flat
+    structure. Those are the next session's work, not this one's — per the
+    agreed scope. This module is fully testable (and fully tested) in
+    isolation with nothing in the current flow affected.
+- **Rejected:** a plain HTTP POST endpoint (would require a page
+  reload/redirect to reach `vnc_lite.html` after the size report); polling
+  for a file or flag (unnecessary complexity for a realtime need).
+- **Test-first:** 8 new tests across `tests/test_capture_control.py` and
+  `tests/test_capture_control_errors.py` written before `control.py`
+  existed, confirmed failing (`TypeError: start() got an unexpected keyword
+  argument 'on_client_report'`), then implemented. All existing pairing/web
+  tests pass unchanged — the `is_authenticated()` extraction is a pure
+  refactor. `make check` green at 270 tests (was 262).
+- **Source:** this session, scoped and schema agreed with the user before
+  writing code. The WebSocket-vs-POST question was the one open design
+  decision; the message schema was locked in from BRIEF §5.5's text
+  ("screen dimensions and devicePixelRatio"). Not yet verified against a
+  real tablet's WebSocket connection.

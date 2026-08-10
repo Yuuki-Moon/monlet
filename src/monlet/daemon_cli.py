@@ -91,6 +91,7 @@ async def _async_main() -> int:
             vnc_port=VNC_PORT,
             CHANGEME_password=CHANGEME_password,
             remember_device=cfg.remember_device,
+            connect_timeout=cfg.connect_timeout,
         )
     finally:
         logging.info("monletd stopped")

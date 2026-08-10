@@ -32,7 +32,7 @@ class _FakeBridgeModule:
         return True
 
 
-def test_the_url_on_ready_receives_actually_admits(monkeypatch, tmp_path):
+def test_client_connect_creates_the_monitor_and_on_ready_fires(monkeypatch, tmp_path):
     # capture/pairing.py calls auth.store_token() on a successful pairing --
     # redirect it into tmp_path, same pattern as test_auth.py, so this never
     # touches a real home directory.
@@ -47,12 +47,20 @@ def test_the_url_on_ready_receives_actually_admits(monkeypatch, tmp_path):
     result = {}
 
     async def scenario():
-        ready = asyncio.Event()
         received_url = {}
 
         def on_ready(url, pin):
             received_url["url"] = url
-            ready.set()  # wakes the fetcher below; run() itself doesn't await this
+
+        server_up = asyncio.Event()
+
+        # _on_server_ready fires as soon as the web server is listening,
+        # BEFORE the client-wait step -- the test needs the port and PIN
+        # to trigger /control.
+        def _on_server_ready(port, pin):
+            server_up.port = port
+            server_up.pin = pin
+            server_up.set()
 
         run_task = asyncio.ensure_future(
             first_light.run(
@@ -67,20 +75,40 @@ def test_the_url_on_ready_receives_actually_admits(monkeypatch, tmp_path):
                 CHANGEME_password="CHANGEME1",
                 stop_event=stop_event,
                 remember_device=True,
+                connect_timeout=300,
                 on_ready=on_ready,
+                _on_server_ready=_on_server_ready,
             )
         )
 
-        await ready.wait()
+        await server_up.wait()
+        ctrl_url = f"http://127.0.0.1:{server_up.port}/control?pin={server_up.pin}"
+
         async with aiohttp.ClientSession() as session:
-            async with session.get(received_url["url"]) as resp:
-                result["status"] = resp.status
-                result["body"] = await resp.text()
+            async with session.ws_connect(ctrl_url) as ws:
+                await ws.send_json(
+                    {
+                        "width": 1366,
+                        "height": 768,
+                        "devicePixelRatio": 1.0,
+                    }
+                )
+                reply = await ws.receive_json()
+                assert reply == {"ok": True}
+
+        # on_ready fires after the client connects.
+        start = asyncio.get_running_loop().time()
+        while asyncio.get_running_loop().time() - start < 5.0:
+            if received_url:
+                break
+            await asyncio.sleep(0.01)
 
         stop_event.set()
         await run_task
 
+        result["url"] = received_url.get("url", "")
+
     asyncio.run(scenario())
 
-    assert result["status"] == 200
-    assert "noVNC" in result["body"]
+    assert result["url"].startswith("http://")
+    assert backend.get_output_name() is None

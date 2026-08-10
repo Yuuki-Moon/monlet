@@ -1,16 +1,14 @@
 """web — the small web server that serves the vendored noVNC client page.
 
-Static files under novnc/, plus one gated route: vnc_lite.html itself goes
-through capture/pairing.py's PIN/cookie check first (docs/BRIEF.md Sec5.6)
--- everything else (rfb.js, CSS) stays plain static, ungated, since those
-files are useless on their own without the VNC port+password embedded in
-vnc_lite.html's query string. It does not know about the VNC bridge
-(capture/bridge.py) or the display backend at all -- those are separate
-processes/objects that first_light.py wires together. Kept that way on
-purpose: this server has nothing to get wrong about a live display.
-
-TODO(M6): reporting the client's screen size (create-on-connect) is still
-not built here -- that is separate, larger follow-up work.
+Static files under novnc/, plus two gated routes: vnc_lite.html itself goes
+through capture/pairing.py's PIN/cookie check first (docs/BRIEF.md Sec5.6),
+and /control (WebSocket upgrade) through capture/control.py's size-report
+handler (docs/BRIEF.md Sec5.5, M6 create-on-connect). Everything else
+(rfb.js, CSS) stays plain static, ungated. This server still does not know
+about the VNC bridge (capture/bridge.py) or the display backend —
+first_light.py wires them together, and the /control route only calls an
+injected callback that first_light.py owns. Same boundary as pairing.py's
+closure pattern: this file knows nothing about what on_client_report does.
 """
 
 from __future__ import annotations
@@ -19,7 +17,7 @@ from dataclasses import dataclass
 
 from aiohttp import web as aiohttp_web
 
-from . import assets, pairing
+from . import assets, control, pairing
 
 
 @dataclass
@@ -31,7 +29,12 @@ class Server:
 
 
 async def start(
-    *, host: str = "127.0.0.1", port: int = 0, pin: str, remember_device: bool
+    *,
+    host: str = "127.0.0.1",
+    port: int = 0,
+    pin: str,
+    remember_device: bool,
+    on_client_report=None,
 ) -> Server:
     """Start serving novnc/ and return a handle to the running server.
 
@@ -43,6 +46,14 @@ async def start(
     pairing should mint a durable device token (docs/BRIEF.md Sec5.6).
     Required, no default -- every caller must be explicit about them, same
     as CHANGEME_password already is in first_light.py.
+
+    on_client_report(width, height, devicePixelRatio) -> dict: optional.
+    When provided, a /control WebSocket route is registered alongside the
+    existing /vnc_lite.html gate. This is the create-on-connect
+    size-report channel (docs/BRIEF.md Sec5.5, M6). When None (the default
+    and every existing caller's current value), the route is not registered
+    at all -- the web server behaves exactly as it did before this
+    parameter existed, zero change to any existing flow.
     """
     app = aiohttp_web.Application()
     novnc_dir = assets.novnc_dir()
@@ -55,6 +66,11 @@ async def start(
             pin=pin, remember_device=remember_device, novnc_dir=novnc_dir
         ),
     )
+    if on_client_report is not None:
+        app.router.add_get(
+            "/control",
+            control.make_handler(pin=pin, on_client_report=on_client_report),
+        )
     # add_static serves the whole novnc_dir() tree, so vnc_lite.html's own
     # relative imports (./core/rfb.js, etc.) work unmodified.
     app.router.add_static("/", str(novnc_dir))

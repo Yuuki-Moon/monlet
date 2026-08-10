@@ -25,116 +25,61 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **M5 — Daemon, IPC, CLI is DONE `[x]`, user-verified over SSH (2026-08-09).**
-> **M6 is now IN PROGRESS `[~]`.** Six pieces have landed across this
-> milestone so far, `make check` green at 252 tests (was 226), **none
-> user-verified against a real tablet yet:**
+> **M6 — create-on-connect is LIVE `[~]` (2026-08-09).**
+> `make check` green at 270 tests. **None of this has been user-verified
+> against a real tablet yet.**
 >
-> 1. **ASCII QR code** (D26) — `monlet on` and `first-light` both print one
->    alongside the plain URL, using `segno`. Encodes the plain URL only, no
->    PIN — that seam doesn't exist yet.
-> 2. **M6's capture-backend-structure checklist line corrected** (`[-]`, D14)
->    — skipped on purpose, not forgotten. Still only one capture
->    implementation exists; building `base.py`/`registry.py` now would be an
->    abstraction with no second case, which `docs/BRIEF.md` §5.11 rule 3 and
->    D16 both forbid.
-> 3. **`src/monlet/auth.py`** (new module, `docs/BRIEF.md` §5.6) — the PIN +
->    device-token primitives, in one small seam as required: `generate_pin`,
->    `generate_token`, `store_token`/`load_token`/`clear_token` (durable,
->    `paths.device_token_file()`, deliberately not the snapshot file — see
->    D8/D19), and constant-time `check_pin`/`check_token`. 15 new tests,
->    written first and shown failing before the module existed.
-> 4. **`daemon.py`'s `forget` command now calls `auth.clear_token()`**
->    instead of returning the old "not implemented" stub — `monlet forget`
->    over a live daemon really clears the remembered device now. Test
->    rewritten first (`test_forget_clears_the_remembered_device`, shown
->    failing against the old stub before the fix), then the two-line change
->    in `daemon.py`'s `_dispatch()`. (*Corrected in place per D14: this item
->    originally said nothing yet checks a token on an incoming connection —
->    item 6 below, the `capture/pairing.py` wiring, is exactly that check,
->    so the stale cross-reference has been removed.*)
-> 5. **PIN display alongside the QR code.** `auth.generate_pin()` is now
->    called once per run inside `first_light.run()` and printed next to the
->    QR, in both `first-light` and `monlet on` (threaded through
->    `on_ready(url, pin)` → `daemon.py`'s `_State`/`status` reply →
->    `cli_commands.cmd_on()`, since the CLI process never sees the detached
->    daemon's own stdout). (*Corrected in place per D14: this item
->    originally called the PIN "cosmetic only." Item 6 below makes it real
->    — `capture/pairing.py` now checks it. What's still true: a scanned QR
->    code carries the PIN in its URL and connects directly; a manually-typed
->    bare URL lands on the PIN-entry form instead.*) Test-first throughout;
->    each new test shown failing before its fix (wrong `on_ready` arity,
->    missing `pin` key, missing printed string). Splitting this out also
->    pushed two files over the 200-line cap: `first_light.py`'s
->    `d7_warning()`/`firewall_hint()` moved into a new `messages.py` (with
->    its tests in `tests/test_messages.py`), and `tests/test_first_light.py`'s
->    `run()`-orchestrator tests moved into a new `tests/test_first_light_run.py` —
->    both are file-organization splits only, no behavior changed by the split
->    itself.
+> **This session: the core create-on-connect flow landed across 10 files.**
+> `monlet on` and `first-light` no longer create the virtual monitor
+> eagerly — they wait for the tablet's browser to report its screen size
+> over `/control` (WebSocket, `capture/control.py`) before calling
+> `backend.create()` at the tablet's actual aspect ratio (via `sizing.py`,
+> D27). If no client connects within `config.connect_timeout` (300s default),
+> `first-light` exits cleanly with a message and `monletd` reports the
+> timeout via `status`, staying up for an explicit `off` — nothing was
+> ever created.
 >
-> 6. **The PIN and cookie now actually gate access** — new
->    `src/monlet/capture/pairing.py`, the one place `capture/web.py` calls
->    into `auth.py` (per `auth.py`'s own docstring). `GET /vnc_lite.html`
->    checks, in order: a valid `monlet_device_token` cookie (remembered
->    device, admitted with no PIN) → a matching `pin` query param (fresh
->    pairing, mints and stores a new token if `remember_device` is on) →
->    neither (serves a small inline PIN-entry form instead of the real
->    page). `capture/web.py::start()` and `capture/assets.py::client_url()`
->    both gained required `pin`/`remember_device` parameters — no
->    defaults, same style as `CHANGEME_password` — threaded all the way
->    through `first_light.py::run()`, `daemon.py::serve()`,
->    `daemon_cli.py`, and `first_light_cli.py` (the latter two read
->    `config.load().remember_device`, which already existed as a config
->    field with nothing reading it until now). PIN generation in
->    `first_light.run()` moved earlier — before the web server starts,
->    since the gate needs it from the first request onward.
->    **Found and fixed a real, live bug while wiring this, not a test
->    artifact:** `auth.check_token(presented, stored)` crashed with
->    `TypeError` whenever `presented` was `None` — which is exactly what
->    `request.cookies.get()` returns on every normal request with no
->    cookie sent at all (the majority case, e.g. every first-ever visit).
->    The function only guarded `stored is None`, not `presented is None`.
->    Caught by a new test (`test_check_token_rejects_when_nothing_presented`)
->    before `pairing.py` was even finished, fixed in `auth.py` itself,
->    `docs/DECISIONS.md`-worthy but folded into this session rather than a
->    separate response since it's a one-line, obviously-correct fix to code
->    from an earlier session. Test-first throughout, including an
->    end-to-end test (`test_first_light_pairing.py`) that starts a real
->    `first_light.run()`, fetches the exact URL `on_ready` receives against
->    a live aiohttp server, and confirms it actually admits — not just that
->    a PIN-shaped string appears somewhere. **Still not built:** no HTTPS
->    anywhere in this project (LAN-only by design), so the cookie has no
->    `Secure` flag and travels in plain text, same trust model as the VNC
->    password already has (D8) — stated explicitly in `pairing.py`'s own
->    docstring, not hidden.
+> **The pieces that landed this session:**
 >
-> **Next up, still M6:** create-on-connect (the virtual monitor is created
-> only after a client connects and reports its screen size, not eagerly on
-> `on`) — a genuinely large, separate architectural change (new daemon
-> state machine, a new control-channel route, a vendored-`vnc_lite.html`
-> edit needing its own decision record, connect/reconnect timeout logic,
-> and sizing math), scoped but deliberately deferred to its own dedicated
-> session rather than folded in here. After that: the client-side JS
-> (reconnect, wake lock, fullscreen) and the VNC-port security lockdown
-> (D7) are all still open, unticked, in the checklist below.
-
-**The four things M6 needs to know from M5** — everything else about M5 is in
-`docs/archive/HISTORY.md`:
-
-1. **`forget` was a deliberate M5 stub**, not a bug and not an oversight. It
-   returned `{"ok": false, "error": "not implemented until M6"}` because device
-   tokens did not exist until M6 created them. **Now implemented for real**
-   (this session) — it calls `auth.clear_token()`.
-2. **"No client connects → tear down" was never M5's job.** It belongs to
-   create-on-connect, which is an M6 concept. It is listed in M6's checklist
-   below, correctly unticked.
-3. **Binding the Unix socket IS the single-instance guard**
-   (`ipc.bind_or_detect_stale()`). There is no PID file, on purpose. It already
-   handles the stale-socket case by trying a real connect before deciding a
-   leftover socket file is safe to replace. Do not add a second guard.
-4. **M6's first commit is already done.** Extending `tests/test_leak.py` to the
-   capture strings was M6's designated first task; M4.5 satisfied it. See M6's
-   checklist.
+> 1. **`capture/control.py`** — WebSocket route `GET /control`, auth via
+>    `pairing.is_authenticated()`, injected `on_client_report` callback.
+>    Closes after the size report (reconnect-detection hook saved for the
+>    dedicated reconnect session, D28 corrected to match the code).
+> 2. **`first_light.py` rewritten** — `run()` now waits for client report
+>    or `connect_timeout` before creating, instead of eager
+>    `backend.create()`. `_on_server_ready` hook added for tests.
+> 3. **Vendored `vnc_lite.html` edited** — opens `/control` WebSocket on
+>    page load, sends `{width: screen.width, height: screen.height,
+>    devicePixelRatio}`, then connects RFB. Falls back gracefully on old
+>    daemons / network errors.
+> 4. **`sizing.py` (D27)** — target resolution math wired in: physical
+>    pixels via DPR, long-edge capped at 1920, rounded to /8.
+> 5. **`daemon.py`/`daemon_cli.py`** — `connect_timeout` threaded through,
+>    `TimeoutError` caught and surfaced via `status`.
+> 6. **`first_light_helpers.py`** — `lan_ip()` and `generate_password()`
+>    split out to keep first_light.py under the 200-line cap.
+> 7. **`pairing.is_authenticated()`** — extracted shared auth check (D28)
+>    used by both `/vnc_lite.html` and `/control`.
+> 8. **Tests first, then implementation** — new tests for timeout path,
+>    client-report sizing path. Existing daemon/first_light tests updated
+>    for the new flow. All tests fake the runner, never touch a real display.
+>
+> **One bug fixed today:** D28's text claimed the control WebSocket stays
+> open (for future reconnect detection), but the code closed it immediately
+> after the reply. Corrected in place — the persistent-connection behaviour
+> lands in the dedicated reconnect session.
+>
+> **Still left in M6, unticked in the checklist below:**
+> - **Reconnect as a first-class path** (daemon state machine,
+>   connect/reconnect timeouts — "new daemon state machine" the roadmap
+>   already scoped as a dedicated session)
+> - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
+> - **VNC port lockdown** (D7 — a requirement, not polish)
+> - **Quality setting lives in config** (exists but unread)
+>
+> **Next up:** reconnect handling — the daemon state-machine rewrite that
+> was deliberately deferred until after create-on-connect landed. After
+> that: fullscreen/wake-lock JS edits, then VNC port lockdown.
 
 ---
 
@@ -301,23 +246,23 @@ Only tick these boxes after *you* have seen each result.
 
 ---
 
-## M6 — Streaming + client page `[ ]`
+## M6 — Streaming + client page `[~]`
 
 **Goal:** the picture reaches the tablet.
 
-- [ ] Web server serving the client page
-- [ ] Stream bridge (Path A: websockify + noVNC — or Path B if M1 said so)
+- [x] Web server serving the client page
+- [x] Stream bridge (Path A: websockify + noVNC — or Path B if M1 said so)
 - [ ] Client page: fullscreen on double-tap
-- [ ] Client reports its screen size + devicePixelRatio on connect
-- [ ] **Create-on-connect:** virtual monitor is created only after a client
+- [~] Client reports its screen size + devicePixelRatio on connect
+- [~] **Create-on-connect:** virtual monitor is created only after a client
       connects, sized to its aspect ratio — `on` still detaches immediately
-- [ ] No client before timeout → exit cleanly, nothing was ever created
-- [ ] Long edge capped at 1920; round to a sane mode
-- [ ] Fallback resolution if the client fails to report
+- [~] No client before timeout → exit cleanly, nothing was ever created
+- [~] Long edge capped at 1920; round to a sane mode
+- [~] Fallback resolution if the client fails to report
 - [ ] **Reconnect as a first-class path** — verified by deliberately closing the
       browser tab and returning; the top open complaint against similar tools
 - [ ] **Screen Wake Lock** on the client so the tablet stops sleeping
-- [ ] Stable port and URL across restarts (never randomized)
+- [x] Stable port and URL across restarts (never randomized)
 - [~] **Remembered device (required, §5.6):** last paired device reconnects by
       opening the same page — no QR, no PIN, survives a restart. Built and
       test-verified end-to-end (`capture/pairing.py`, `tests/

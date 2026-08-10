@@ -11,7 +11,7 @@ from daemon_helpers import (
     DaemonThread,
     FakeBridgeModule,
     make_daemon_coro,
-    wait_for_ready,
+    poll_status_until,
 )
 from monlet import auth, ipc
 
@@ -37,7 +37,7 @@ def test_forget_clears_the_remembered_device(tmp_path, monkeypatch):
         make_daemon_coro(socket_path, backend, fake, FakeBridgeModule())
     )
     try:
-        wait_for_ready(socket_path)
+        poll_status_until(socket_path, lambda r: r["data"]["error"])
         reply = ipc.send_command(socket_path, {"cmd": "forget"})
         assert reply["ok"] is True
         assert auth.load_token() is None
@@ -48,6 +48,8 @@ def test_forget_clears_the_remembered_device(tmp_path, monkeypatch):
 
 def test_unknown_command_returns_an_error_reply(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     socket_path = tmp_path / "monlet.sock"
     fake = runner_that_finds_the_output()
     fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
@@ -57,9 +59,14 @@ def test_unknown_command_returns_an_error_reply(tmp_path, monkeypatch):
         make_daemon_coro(socket_path, backend, fake, FakeBridgeModule())
     )
     try:
-        wait_for_ready(socket_path)
+        # After the timeout fires, the daemon is listening -- wait for it
+        # to settle, then check status before the proper command.
+        poll_status_until(socket_path, lambda r: r["data"]["error"])
         reply = ipc.send_command(socket_path, {"cmd": "not-a-real-command"})
         assert reply["ok"] is False
     finally:
-        ipc.send_command(socket_path, {"cmd": "off"})
+        try:
+            ipc.send_command(socket_path, {"cmd": "off"})
+        except ipc.IPCError:
+            pass  # daemon may have already exited
         server.join()
