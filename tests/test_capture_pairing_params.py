@@ -73,9 +73,7 @@ def test_form_preserves_scale_and_view_only():
             host="127.0.0.1", port=0, pin=PIN, remember_device=True
         )
         try:
-            url = (
-                f"http://127.0.0.1:{server.port}/vnc_lite.html?{_client_query()}"
-            )
+            url = f"http://127.0.0.1:{server.port}/vnc_lite.html?{_client_query()}"
             async with aiohttp.ClientSession() as session:
                 async with session.get(url) as resp:
                     html = await resp.text()

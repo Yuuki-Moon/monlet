@@ -112,6 +112,13 @@ def cmd_status(*, send_command=ipc.send_command) -> int:
     data = reply["data"]
     if data["ready"]:
         print(f"monlet is running: {data['url']}")
+        # Same QR as `on` prints. `status` is the command you run when you
+        # have lost the original terminal, so it is exactly when you need
+        # the code again -- printing the URL alone would send you hunting
+        # for a scrollback that may be gone.
+        print(qr.render(data["url"]))
+        if data["pin"]:
+            print(f"PIN: {data['pin']}")
         if data["error"]:
             print(data["error"])
     elif data["error"]:

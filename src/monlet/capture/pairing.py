@@ -25,6 +25,8 @@ no real cross-site risk on a single-origin LAN app.
 
 from __future__ import annotations
 
+from html import escape
+
 from aiohttp import web
 
 from .. import auth
@@ -44,12 +46,36 @@ _ENTRY_FORM = """<!DOCTYPE html>
 <form method="get">
 <input type="text" name="pin" inputmode="numeric" pattern="[0-9]*"
        autofocus maxlength="4">
-<input type="hidden" name="password" value="VNC_PW_PLACEHOLDER">
+HIDDEN_FIELDS_PLACEHOLDER
 <button type="submit">Connect</button>
 </form>
 </body>
 </html>
 """
+
+# Params vnc_lite.html reads from the URL that must survive PIN entry.
+# An HTML GET form REPLACES the whole query string, so anything not
+# re-submitted as a hidden field is silently lost -- and vnc_lite.html
+# defaults `scale` and `view_only` to false, which renders the framebuffer
+# 1:1 (a grey screen on a phone) and drops the viewport-only guarantee.
+# Found live 2026-08-10; see tests/test_capture_pairing_params.py.
+_CARRIED_PARAMS = ("port", "password", "view_only", "scale", "host", "path")
+
+
+def _hidden_fields(query) -> str:
+    """Re-emit the connection params as hidden inputs, HTML-escaped.
+
+    Only a fixed allowlist is carried: an attacker-supplied query param
+    should not be able to inject arbitrary fields into this form.
+    """
+    rows = []
+    for name in _CARRIED_PARAMS:
+        value = query.get(name)
+        if value:
+            rows.append(
+                f'<input type="hidden" name="{name}" value="{escape(value, quote=True)}">'
+            )
+    return "\n".join(rows)
 
 
 def is_authenticated(request: web.Request, pin: str) -> bool:
@@ -71,17 +97,17 @@ def is_authenticated(request: web.Request, pin: str) -> bool:
     return False
 
 
-def make_handler(*, pin: str, remember_device: bool, novnc_dir, vnc_password: str = ""):
+def make_handler(*, pin: str, remember_device: bool, novnc_dir):
     """Build the aiohttp route handler for GET /vnc_lite.html.
 
     pin/remember_device/novnc_dir are captured in this closure rather than
     read from module-level state, so a fresh handler (and fresh PIN) exists
     per server -- important for tests, which start many short-lived servers
     with different PINs in the same process.
-    vnc_password: the VNC password embedded as a hidden field in the PIN
-    entry form, so manual PIN entry produces a URL with ?password=... just
-    like the QR-encoded URL does. Without it, noVNC hits a prompt() for
-    credentials which is invisible on mobile (grey screen, D32 follow-up).
+
+    The PIN entry form re-emits the request's own connection params as
+    hidden fields (_hidden_fields), so nothing is lost when the user
+    submits it -- see _CARRIED_PARAMS for why that matters.
     """
 
     async def handle_vnc_lite(request: web.Request) -> web.Response:
@@ -109,7 +135,9 @@ def make_handler(*, pin: str, remember_device: bool, novnc_dir, vnc_password: st
             return response
 
         return web.Response(
-            text=_ENTRY_FORM.replace("VNC_PW_PLACEHOLDER", vnc_password),
+            text=_ENTRY_FORM.replace(
+                "HIDDEN_FIELDS_PLACEHOLDER", _hidden_fields(request.query)
+            ),
             content_type="text/html",
         )
 
