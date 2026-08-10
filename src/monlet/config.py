@@ -3,14 +3,19 @@
 One of the project's four seams (docs/BRIEF.md §5.11): adding a setting should
 be a one-line change here, not a hunt through the codebase.
 
-Defaults live in this file. Reading and writing the TOML file comes later.
-
-TODO(M5/M7): implement load() and save(). Nothing reads these yet.
+Defaults live in this file. load() reads ~/.config/monlet/config.toml (XDG),
+falling back to every default on any problem — it must never crash because
+it runs on the recovery path. save() lands with the config wizard in M7.
 """
 
 from __future__ import annotations
 
+import sys
+import tomllib
 from dataclasses import dataclass
+from typing import get_type_hints
+
+from . import paths
 
 
 @dataclass
@@ -61,10 +66,46 @@ class Config:
 def load() -> Config:
     """Read the config file, falling back to defaults for anything missing.
 
-    TODO(M5): read paths.config_file(). A missing or corrupt file must produce
-    defaults plus a warning, never a crash — this runs on the recovery path.
+    A missing file produces defaults silently (no warning) — most users will
+    never write a config file and should not see noise. A corrupt or
+    unparseable file prints a single warning to stderr and returns defaults.
+    Per-key validation: an unknown key or wrong type prints a warning for
+    that key alone — the rest of the file is still applied.
     """
-    return Config()
+    cfg_path = paths.config_file()
+    if not cfg_path.exists():
+        return Config()
+
+    try:
+        with open(cfg_path, "rb") as f:
+            raw = tomllib.load(f)
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        print(f"monlet: {cfg_path} is unreadable, using defaults", file=sys.stderr)
+        return Config()
+
+    cfg = Config()
+    valid_fields = get_type_hints(Config)
+
+    for key, value in raw.items():
+        if key not in valid_fields:
+            print(
+                f"monlet: unknown config key '{key}' in {cfg_path}, ignoring",
+                file=sys.stderr,
+            )
+            continue
+
+        expected_type = valid_fields[key]
+        if not isinstance(value, expected_type):
+            print(
+                f"monlet: config key '{key}' expected {expected_type.__name__}, "
+                f"got {type(value).__name__}, using default",
+                file=sys.stderr,
+            )
+            continue
+
+        setattr(cfg, key, value)
+
+    return cfg
 
 
 def save(config: Config) -> None:

@@ -69,12 +69,13 @@ def target_resolution(
     device_pixel_ratio must be positive (>=1 makes the physical screen at
     least as large as the CSS viewport); a value < 1 is treated as 1.0.
     """
+    cfg = config.load()
     if fallback_width is None:
-        fallback_width = config.load().fallback_width
+        fallback_width = cfg.fallback_width
     if fallback_height is None:
-        fallback_height = config.load().fallback_height
+        fallback_height = cfg.fallback_height
     if max_long_edge is None:
-        max_long_edge = config.load().max_long_edge
+        max_long_edge = cfg.max_long_edge
 
     # A missing or untrustworthy report gets the fallback unchanged.
     if client_width is None or client_height is None:

@@ -3,8 +3,6 @@
 Everything follows the XDG Base Directory spec, which is the standard set of
 locations Linux desktop apps use for config, state and runtime files. Using it
 means files land where users and backup tools already expect them.
-
-TODO(M3): used by the snapshot/restore code. Nothing reads these yet.
 """
 
 from __future__ import annotations
