@@ -47,6 +47,23 @@ class _State:
         self.pin: str | None = None
         self.error: str | None = None
 
+    def serving_stopped(self) -> None:
+        """Serving has ended -- stop advertising a URL that no longer works.
+
+        `ready` used to be set once and never cleared. Measured 2026-08-10:
+        a daemon whose connect_timeout had fired 4 hours earlier still
+        answered `status` with "monlet is running" and printed a QR code,
+        while nothing was listening on the web port at all. Scanning that
+        QR gives a browser error with no explanation.
+
+        The URL and PIN go too: a stale URL is exactly as misleading as a
+        stale flag. `error` is deliberately left alone -- whoever stopped
+        us may have set it, and it is the only thing left to explain why.
+        """
+        self.ready = False
+        self.url = None
+        self.pin = None
+
 
 async def serve(
     *,
@@ -105,6 +122,13 @@ async def serve(
             # Same reasoning as FirstLightError: nothing was created, so
             # stop_event is deliberately NOT set. The daemon stays up so
             # `status` can report why, and waits for an explicit `off`.
+        finally:
+            # Whatever happened -- clean return, timeout, or failure -- the
+            # web server first_light.run() owned is gone by the time we get
+            # here, so `status` must stop advertising it. `finally` rather
+            # than one call per branch: a future branch that forgets would
+            # silently resurrect the stale-QR bug.
+            state.serving_stopped()
 
     first_light_task = asyncio.ensure_future(run_first_light())
 

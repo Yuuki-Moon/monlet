@@ -124,7 +124,13 @@ def cmd_status(*, send_command=ipc.send_command) -> int:
     elif data["error"]:
         print(f"monlet failed to start: {data['error']}")
     else:
-        print("monlet is starting...")
+        # Not ready and no error means either "still coming up" or "was up,
+        # has since stopped, nobody recorded why". Both are genuinely
+        # indistinguishable from here, so say so rather than guess -- the
+        # old wording asserted "starting..." for a daemon that had already
+        # finished and torn its web server down.
+        print("monlet is not serving (starting up, or already stopped).")
+        print("Run `monlet off` then `monlet on` if this persists.")
     return 0
 
 
