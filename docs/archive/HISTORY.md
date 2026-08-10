@@ -869,3 +869,52 @@ you and the AI both read.*
 > **Next up:** reconnect handling — the daemon state-machine rewrite that
 > was deliberately deferred until after create-on-connect landed. After
 > that: fullscreen/wake-lock JS edits, then VNC port lockdown.
+
+---
+
+## Superseded — Where I am right now (2026-08-09/10, pre-D30)
+
+> **M6 — create-on-connect is LIVE `[~]` (2026-08-09); reconnect groundwork
+> (the signal, not the state machine) landed 2026-08-10.**
+> `make check` green at 274 tests (was 270). **None of this has been
+> user-verified against a real tablet yet.**
+>
+> **This session: the disconnect signal, deliberately staged as session 1
+> of the reconnect work — the state machine that consumes it is still
+> unbuilt.** `capture/control.py`'s `make_handler()` gained an optional
+> `on_disconnect: Callable[[], None] | None = None`. Omitted (every caller
+> today), behaviour is byte-for-byte what shipped 2026-08-09: the socket
+> closes right after the size-report reply. Provided, the socket stays open
+> after the reply and `on_disconnect()` fires exactly once when the client's
+> end closes. `capture/web.py::start()` got a matching passthrough. Found
+> mid-session that the server-side change alone couldn't produce a real
+> signal — `vnc_lite.html` was closing its own end of the socket right after
+> reading the reply — so a small, scoped client-side fix (delete that
+> `ws.close()`, move the socket into a module-scoped `controlSocket`
+> variable so it isn't a GC candidate) shipped alongside it. No fullscreen/
+> wake-lock JS touched. Full reasoning and the three design questions
+> answered before writing code: D29.
+>
+> **Explicitly NOT built this session:** `first_light.py` still tears the
+> monitor down unconditionally on `stop_event` — nothing in the real
+> `on`/`first-light` flow passes `on_disconnect` yet, so today this signal
+> is fully tested in isolation but wired into nothing a user would notice.
+> `config.reconnect_timeout` (900s default) still sits unread.
+>
+> **Still left in M6, unticked in the checklist below:**
+> - **Reconnect as a first-class path** — the actual daemon/first_light.py
+>   state machine that keeps the monitor alive on disconnect and tears down
+>   only after `reconnect_timeout`, now that the signal it needs exists
+> - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
+> - **VNC port lockdown** (D7 — a requirement, not polish)
+> - **Quality setting lives in config** (exists but unread)
+>
+> **Next up:** the reconnect state machine itself — rewrite
+> `first_light.py`'s straight-line wait→create→wait-for-stop→destroy into a
+> connect/disconnect/reconnect loop driven by the `on_disconnect` signal
+> that now exists, plus reading `config.reconnect_timeout`. After that:
+> fullscreen/wake-lock JS edits, then VNC port lockdown.
+
+---
+
+| 2026-08-10 | M6 | **Live-testing session to check what already works on real hardware.** Found a real chicken-and-egg bug in create-on-connect (0df733d → d47162c → born broken, D27/D28): `on_ready(url, pin)` was called only after a client connected, but the URL itself was the thing the client needed to find the server. `monlet on` hung with "the daemon did not answer in time"; `monlet first-light` printed only the D7 warning and sat silent. Fixed (D30): `on_ready` now fires immediately after `web_module.start()`, before `client_ready.wait()`, so the URL/QR/PIN prints right away and `cmd_on()` exits immediately. Bridge port is now sent in the `/control` size-report reply so the browser gets it from the same channel — query-param `port` is a fallback. `make check` green at 274 tests (count unchanged: two old tests merged, two new tests added). **Also found and left open: daemon shutdown is broken** — `monlet off` (and toggle-off) sends the stop command, the daemon closes its socket and prints "Stopped.", but the process stays alive and never logs "monletd stopped". Reproduced twice today, also present in the Aug 9 run (PID 40840 was still alive ~19 hours later). Not yet chased down — the daemon appears stuck in `await first_light_task` (the first_light coroutine's own finally block) but the exact hang point needs a debug session. Placed in the "Known bugs" table in ROADMAP.md and left visible so the next session sees it first.

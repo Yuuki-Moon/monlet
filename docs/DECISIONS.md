@@ -964,3 +964,53 @@ teardown was also exercised once and worked without incident.
   against a real tablet — the earliest that's meaningfully testable is once
   a future session wires `on_disconnect` into `first_light.py`'s actual
   control flow, since today nothing real calls it.
+
+## D30 — Fire `on_ready` before the client-wait; send bridge port in `/control` reply
+
+- **Date:** 2026-08-10 · **Status:** Settled, implemented, live-verified
+  on real hardware
+- **Decision:** `first_light.run()` now fires `on_ready(url, pin)` — and
+  prints the URL, QR, and PIN — immediately after `web_module.start()`,
+  before entering the `client_ready.wait()` block. The bridge port (always
+  known up front from the `bridge_port` parameter) is passed through
+  `web.start()` → `control.make_handler()` and appended to the `/control`
+  size-report reply as `bridgePort`. `vnc_lite.html` reads it from the
+  reply (option c from the plan-mode session) and prefers it over the URL
+  query-param `port=` — the query param is a fallback for old daemons or
+  unreachable `/control`.
+  - **Why this existed — chicken-and-egg:** commit d47162c (D27/D28, "M6:
+    create-on-connect") placed `on_ready(url, pin)` and the URL/QR/PIN
+    prints inside the `try:` block that fires only after a client connects
+    and the bridge starts. But the printed URL is how a client finds the
+    server — nothing could ever connect, so `monlet on` always timed out
+    and `monlet first-light` printed only the D7 warning. A pure code-
+    review wouldn't catch this because the ordering looks right on the
+    page; it only surfaces when you actually type `monlet on` and wait.
+  - **Why bridge port in the reply:** option (a) — start websockify
+    eagerly before client connect — is extra work and a process whose
+    port isn't needed until the client reports its size. Option (b) —
+    hardcode it in the URL query string — works but duplicates the value.
+    Option (c) — the `/control` reply already exists as a channel, the
+    client already reads it, and it keeps a single source of truth
+    (`bridge_port` from daemon_cli.py).
+  - **`cli_commands.cmd_status` display order fixed alongside this:**
+    `ready` is now checked before `error`, since after a connect-timeout
+    both can be set at once (ready fires at server start, error fires after
+    the timeout — correct, not contradictory). `cmd_on`'s `_wait_until_ready`
+    already checked `ready or error` and prints the URL on ready, so the
+    only display problem was in `cmd_status`.
+- **Rejected:** leaving the chicken-and-egg loop in place and "just
+  printing the URL differently" — the daemon's `on_ready` callback is how
+  the CLI/DaemonThread learn the URL over IPC, not stdout scraping.
+- **Test-first:** two new tests written first, shown failing:
+  `test_status_reports_the_url_and_pin_before_a_client_connects`
+  (daemon reports ready before timeout) and
+  `test_bridge_port_appears_in_the_reply_when_provided` (bridgePort in
+  /control reply). Committed failing, then implemented. All 274 existing
+  tests pass unchanged (count steady: two old daemon tests merged into
+  one, two new tests added).
+- **Live-verified 2026-08-10:** `monlet on` prints URL/QR/PIN and exits 0
+  immediately; `monlet status` reports running with URL; `monlet
+  first-light` prints URL/QR/PIN/D7/firewall-hint and waits for client.
+- **Source:** live-testing session (2026-08-10). The bug was found by
+  literally running `monlet on` on real hardware, not from code review.
