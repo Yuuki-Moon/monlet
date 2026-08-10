@@ -25,61 +25,46 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **M6 — create-on-connect is LIVE `[~]` (2026-08-09).**
-> `make check` green at 270 tests. **None of this has been user-verified
-> against a real tablet yet.**
+> **M6 — create-on-connect is LIVE `[~]` (2026-08-09); reconnect groundwork
+> (the signal, not the state machine) landed 2026-08-10.**
+> `make check` green at 274 tests (was 270). **None of this has been
+> user-verified against a real tablet yet.**
 >
-> **This session: the core create-on-connect flow landed across 10 files.**
-> `monlet on` and `first-light` no longer create the virtual monitor
-> eagerly — they wait for the tablet's browser to report its screen size
-> over `/control` (WebSocket, `capture/control.py`) before calling
-> `backend.create()` at the tablet's actual aspect ratio (via `sizing.py`,
-> D27). If no client connects within `config.connect_timeout` (300s default),
-> `first-light` exits cleanly with a message and `monletd` reports the
-> timeout via `status`, staying up for an explicit `off` — nothing was
-> ever created.
+> **This session: the disconnect signal, deliberately staged as session 1
+> of the reconnect work — the state machine that consumes it is still
+> unbuilt.** `capture/control.py`'s `make_handler()` gained an optional
+> `on_disconnect: Callable[[], None] | None = None`. Omitted (every caller
+> today), behaviour is byte-for-byte what shipped 2026-08-09: the socket
+> closes right after the size-report reply. Provided, the socket stays open
+> after the reply and `on_disconnect()` fires exactly once when the client's
+> end closes. `capture/web.py::start()` got a matching passthrough. Found
+> mid-session that the server-side change alone couldn't produce a real
+> signal — `vnc_lite.html` was closing its own end of the socket right after
+> reading the reply — so a small, scoped client-side fix (delete that
+> `ws.close()`, move the socket into a module-scoped `controlSocket`
+> variable so it isn't a GC candidate) shipped alongside it. No fullscreen/
+> wake-lock JS touched. Full reasoning and the three design questions
+> answered before writing code: D29.
 >
-> **The pieces that landed this session:**
->
-> 1. **`capture/control.py`** — WebSocket route `GET /control`, auth via
->    `pairing.is_authenticated()`, injected `on_client_report` callback.
->    Closes after the size report (reconnect-detection hook saved for the
->    dedicated reconnect session, D28 corrected to match the code).
-> 2. **`first_light.py` rewritten** — `run()` now waits for client report
->    or `connect_timeout` before creating, instead of eager
->    `backend.create()`. `_on_server_ready` hook added for tests.
-> 3. **Vendored `vnc_lite.html` edited** — opens `/control` WebSocket on
->    page load, sends `{width: screen.width, height: screen.height,
->    devicePixelRatio}`, then connects RFB. Falls back gracefully on old
->    daemons / network errors.
-> 4. **`sizing.py` (D27)** — target resolution math wired in: physical
->    pixels via DPR, long-edge capped at 1920, rounded to /8.
-> 5. **`daemon.py`/`daemon_cli.py`** — `connect_timeout` threaded through,
->    `TimeoutError` caught and surfaced via `status`.
-> 6. **`first_light_helpers.py`** — `lan_ip()` and `generate_password()`
->    split out to keep first_light.py under the 200-line cap.
-> 7. **`pairing.is_authenticated()`** — extracted shared auth check (D28)
->    used by both `/vnc_lite.html` and `/control`.
-> 8. **Tests first, then implementation** — new tests for timeout path,
->    client-report sizing path. Existing daemon/first_light tests updated
->    for the new flow. All tests fake the runner, never touch a real display.
->
-> **One bug fixed today:** D28's text claimed the control WebSocket stays
-> open (for future reconnect detection), but the code closed it immediately
-> after the reply. Corrected in place — the persistent-connection behaviour
-> lands in the dedicated reconnect session.
+> **Explicitly NOT built this session:** `first_light.py` still tears the
+> monitor down unconditionally on `stop_event` — nothing in the real
+> `on`/`first-light` flow passes `on_disconnect` yet, so today this signal
+> is fully tested in isolation but wired into nothing a user would notice.
+> `config.reconnect_timeout` (900s default) still sits unread.
 >
 > **Still left in M6, unticked in the checklist below:**
-> - **Reconnect as a first-class path** (daemon state machine,
->   connect/reconnect timeouts — "new daemon state machine" the roadmap
->   already scoped as a dedicated session)
+> - **Reconnect as a first-class path** — the actual daemon/first_light.py
+>   state machine that keeps the monitor alive on disconnect and tears down
+>   only after `reconnect_timeout`, now that the signal it needs exists
 > - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
 > - **VNC port lockdown** (D7 — a requirement, not polish)
 > - **Quality setting lives in config** (exists but unread)
 >
-> **Next up:** reconnect handling — the daemon state-machine rewrite that
-> was deliberately deferred until after create-on-connect landed. After
-> that: fullscreen/wake-lock JS edits, then VNC port lockdown.
+> **Next up:** the reconnect state machine itself — rewrite
+> `first_light.py`'s straight-line wait→create→wait-for-stop→destroy into a
+> connect/disconnect/reconnect loop driven by the `on_disconnect` signal
+> that now exists, plus reading `config.reconnect_timeout`. After that:
+> fullscreen/wake-lock JS edits, then VNC port lockdown.
 
 ---
 
@@ -260,7 +245,13 @@ Only tick these boxes after *you* have seen each result.
 - [~] Long edge capped at 1920; round to a sane mode
 - [~] Fallback resolution if the client fails to report
 - [ ] **Reconnect as a first-class path** — verified by deliberately closing the
-      browser tab and returning; the top open complaint against similar tools
+      browser tab and returning; the top open complaint against similar tools.
+      **Groundwork landed 2026-08-10 (D29):** `/control` can now stay open
+      and signal `on_disconnect()` when a client goes away — tested in
+      isolation (`tests/test_capture_control_disconnect.py`), but nothing in
+      `first_light.py`/`daemon.py` consumes it yet. This line stays unticked
+      until the actual state machine (keep-alive, `reconnect_timeout`
+      teardown, resume) is built on top of it.
 - [ ] **Screen Wake Lock** on the client so the tablet stops sleeping
 - [x] Stable port and URL across restarts (never randomized)
 - [~] **Remembered device (required, §5.6):** last paired device reconnects by

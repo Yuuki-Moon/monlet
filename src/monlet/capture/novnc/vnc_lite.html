@@ -61,6 +61,15 @@
 
         let rfb;
         let desktopName;
+        // Module-scoped (not local to reportScreenSize) so the browser's
+        // garbage collector has no reason to reap it once that function
+        // returns -- an open WebSocket with no references is still kept
+        // alive by the browser in practice, but keeping an explicit
+        // reference is the honest way to say "this is still in use" and
+        // costs nothing. Lets the daemon detect a real disconnect later
+        // (docs/BRIEF.md Sec5.7, reconnect handling) instead of every
+        // client closing its own /control socket right after the report.
+        let controlSocket;
 
         // When this function is called we have
         // successfully connected to a server
@@ -154,6 +163,7 @@
 
             try {
                 const ws = new WebSocket(ctrlUrl);
+                controlSocket = ws;
                 const timeoutId = setTimeout(function () {
                     if (!settled) { settled = true; ws.close(); }
                 }, TIMEOUT);
@@ -171,10 +181,20 @@
                         settled = true;
                         clearTimeout(timeoutId);
                         try { JSON.parse(e.data); } catch (_) { /* ignore */ }
-                        ws.close();
+                        // NOT closed here (unlike before this session): the
+                        // socket stays open so the daemon can tell a real
+                        // disconnect (tab closed, tablet slept) apart from
+                        // "the size report finished". The server closes its
+                        // own end when it has nothing more to keep it open
+                        // for, and this page's onclose handler below (added
+                        // for symmetry, does nothing today) will fire then.
                         resolve();
                     };
                     ws.onerror = function () {
+                        // Only reached here if the report itself never
+                        // succeeded (e.g. old daemon with no /control
+                        // route, or a network blip) -- nothing to keep
+                        // open in that case.
                         if (settled) return;
                         settled = true;
                         clearTimeout(timeoutId);
@@ -182,7 +202,15 @@
                         resolve();
                     };
                     ws.onclose = function () {
-                        if (settled) return;
+                        if (settled) {
+                            // A close after a successful report (or after
+                            // this function already returned) is exactly
+                            // the reconnect-detection signal the server
+                            // side keeps the socket open for. Nothing to
+                            // do on the client yet -- the next session
+                            // wires reconnect behaviour into this page.
+                            return;
+                        }
                         settled = true;
                         clearTimeout(timeoutId);
                         resolve();

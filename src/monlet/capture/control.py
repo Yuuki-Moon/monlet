@@ -12,18 +12,21 @@ capture/web.py ever knowing about the display backend), and sends the
 callback's return value back to the browser. The browser then proceeds to
 connect the real RFB stream.
 
-Why a WebSocket and not a plain POST: the same connection stays open
+Why a WebSocket and not a plain POST: the same connection can stay open
 after the size report, which gives the daemon a live "browser is still
-here" signal for the reconnect-timeout logic (docs/BRIEF.md §5.7). The
-WebSocket closing means the browser tab closed or the tablet went to
-sleep, and the daemon needs to know that. That wiring is next session's
-work; this module only owns the on-connect size report.
+here" signal for the reconnect-timeout logic (docs/BRIEF.md §5.7). That
+signal is opt-in via on_disconnect (see make_handler below) -- built and
+tested this session, but first_light.py/daemon.py do not consume it yet.
+The WebSocket closing means the browser tab closed or the tablet went to
+sleep; turning that into an actual reconnect state machine (tear down
+after config.reconnect_timeout, allow a fresh create-on-connect after) is
+still a dedicated future session's work.
 
-vnc_lite.html is NOT edited yet -- that edit and the first_light.py/
-daemon.py rewiring are deliberately deferred to the next session. This
-module is fully testable in isolation, and nothing in the current `monlet
+vnc_lite.html now keeps its end of the socket open too (this session), so
+the signal is real end-to-end, not just unit-tested. This module is fully
+testable in isolation either way, and nothing in the current `monlet
 on`/`first-light` flow is affected until a caller opts in by passing
-on_client_report to capture/web.py start().
+on_client_report (and optionally on_disconnect) to capture/web.py start().
 """
 
 from __future__ import annotations
@@ -36,7 +39,12 @@ from aiohttp import web
 from . import pairing
 
 
-def make_handler(*, pin: str, on_client_report: Callable[[int, int, float], dict]):
+def make_handler(
+    *,
+    pin: str,
+    on_client_report: Callable[[int, int, float], dict],
+    on_disconnect: Callable[[], None] | None = None,
+):
     """Build the aiohttp WebSocket handler for GET /control.
 
     pin: this run's pairing PIN -- reused from the same source
@@ -50,6 +58,17 @@ def make_handler(*, pin: str, on_client_report: Callable[[int, int, float], dict
     back to the browser verbatim. If it raises, the exception message is
     sent back as {"ok": false, "error": ...} and the WebSocket is closed
     cleanly.
+
+    on_disconnect() -> None: optional, no arguments -- this session's job
+    is only to say "the client is gone", not why (clean tab close vs.
+    network drop are not distinguished; a future session can add that if
+    something actually needs it). When None (the default, and every
+    caller before this session), the socket closes immediately after the
+    reply, exactly as before -- zero behavior change. When provided, the
+    socket is kept open after the reply and on_disconnect() fires exactly
+    once when the client closes it (or the connection drops). Never called
+    on the error paths above (bad auth, bad JSON, bad schema, callback
+    exception) -- those close before this parameter is ever consulted.
     """
 
     async def handle_control(request: web.Request) -> web.WebSocketResponse:
@@ -105,7 +124,23 @@ def make_handler(*, pin: str, on_client_report: Callable[[int, int, float], dict
         if not isinstance(result, dict):
             result = {"ok": True}
         await ws.send_json(result)
-        await ws.close()
+
+        if on_disconnect is None:
+            # Old behaviour, unchanged: nothing downstream cares whether
+            # this client is still there, so there is nothing to keep the
+            # socket open for.
+            await ws.close()
+            return ws
+
+        # Keep the socket open and wait for it to close on its own --
+        # that's the "client is gone" signal. async for stops as soon as
+        # aiohttp reports CLOSE/CLOSING/CLOSED/ERROR, so nothing here has
+        # to inspect message types itself. Anything the client sends after
+        # the report (there is nothing today, but a future heartbeat could
+        # land here later) is simply ignored, not an error.
+        async for _msg in ws:
+            pass
+        on_disconnect()
         return ws
 
     return handle_control

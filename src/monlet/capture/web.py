@@ -35,6 +35,7 @@ async def start(
     pin: str,
     remember_device: bool,
     on_client_report=None,
+    on_disconnect=None,
 ) -> Server:
     """Start serving novnc/ and return a handle to the running server.
 
@@ -54,6 +55,11 @@ async def start(
     and every existing caller's current value), the route is not registered
     at all -- the web server behaves exactly as it did before this
     parameter existed, zero change to any existing flow.
+
+    on_disconnect() -> None: optional, only meaningful when on_client_report
+    is also provided (there is no /control route to keep open otherwise).
+    Passed straight through to control.make_handler() -- see that
+    docstring for what it does and when it fires.
     """
     app = aiohttp_web.Application()
     novnc_dir = assets.novnc_dir()
@@ -69,7 +75,11 @@ async def start(
     if on_client_report is not None:
         app.router.add_get(
             "/control",
-            control.make_handler(pin=pin, on_client_report=on_client_report),
+            control.make_handler(
+                pin=pin,
+                on_client_report=on_client_report,
+                on_disconnect=on_disconnect,
+            ),
         )
     # add_static serves the whole novnc_dir() tree, so vnc_lite.html's own
     # relative imports (./core/rfb.js, etc.) work unmodified.

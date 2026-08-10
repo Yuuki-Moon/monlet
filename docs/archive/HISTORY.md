@@ -62,6 +62,7 @@ Append one line per session. Newest at the bottom. Never rewrite history here.
 | 2026-08-09 | M6 | Planned in plan mode first, per the working agreement -- of the two remaining "next up" pieces (PIN/cookie handling in capture/web.py, PIN display alongside the QR), user picked the smaller one again: PIN display. Agreed the shape first (a Question call, not assumed): auth.generate_pin() called once per run inside first_light.run(), threaded through on_ready(url, pin) same as the url already is, since daemon.py's status reply is how cli_commands.cmd_on() learns anything -- it never sees the detached daemon's own stdout. Test-first at every layer: tests/test_first_light_run.py (new on_ready(url, pin) test, confirmed it failed with a TypeError on arity before the fix), tests/test_daemon.py (new status-carries-pin test, confirmed it failed -- caught a real bug live: daemon.py's own on_ready callback still had the old 1-arg signature, so the first_light_task crashed with an unhandled TypeError and status hung forever; fixed by updating on_ready's signature and _State to match), tests/test_cli_commands.py (new test asserting cmd_on prints the PIN, confirmed it failed first). Implementation: first_light.py prints the PIN next to the QR and calls on_ready(url, pin); daemon.py's _State gained a pin field and the status reply now includes it; cli_commands.cmd_on() prints it. Explicitly cosmetic only, same caveat the QR code shipped with -- nothing anywhere checks a presented PIN yet, so this grants no new access. Splitting this across three files was treated as one seam, same precedent as the QR feature's own commit touching multiple files together. Along the way, two files hit the 200-line cap and were split, file-organization only, no behavior change from the splits themselves: first_light.py's d7_warning()/firewall_hint() moved to a new messages.py (tests moved to tests/test_messages.py to match), and tests/test_first_light.py's run()-orchestrator tests moved to a new tests/test_first_light_run.py (same pattern as the existing test_daemon.py/test_daemon_commands.py split). make check green: 244 tests (was 241), lint and format clean, every touched file under the 200-line cap. Docs updated (ROADMAP "where I am" replaced, not appended). Not yet user-verified against a real tablet or a live daemon by hand -- only the automated tests exercise it. Next up, still M6: PIN/cookie handling in capture/web.py -- the piece that makes the PIN (and the remembered-device token) actually mean something. |
 | 2026-08-09 | M6 | Planned in plan mode first, per the working agreement. Built the piece that finally makes the PIN and device token mean something: **capture/pairing.py**, a new module (new file src/monlet/capture/pairing.py), the one place capture/web.py calls into auth.py (per auth.py's own docstring). GET /vnc_lite.html now checks, in order: a valid monlet_device_token cookie (remembered device -- admitted with no PIN), then a pin query param matching this run's PIN (fresh pairing -- mints and stores a new token, replacing any old one, iff config.remember_device is on; docs/BRIEF.md Sec5.6 "exactly one remembered device"), else serves a small inline PIN-entry HTML form instead of the real page. capture/web.py::start() and capture/assets.py::client_url() both gained required pin/remember_device parameters (no defaults, same style as CHANGEME_password), threaded through first_light.py::run() (PIN generation moved EARLIER -- before the web server starts, since the gate needs it from the first request), daemon.py::serve(), daemon_cli.py and first_light_cli.py (the latter two read config.load().remember_device, a config field that already existed but nothing read until now). Cookie: name monlet_device_token, HttpOnly, SameSite=Lax, Path=/, long Max-Age (~1yr; BRIEF explicitly forbids real expiry as a "safety" feature, forget/remember_device=False are the intended ways to end a pairing), NO Secure flag because this whole project is LAN-only with no HTTPS -- stated explicitly in pairing.py's docstring rather than hidden. **Found and fixed a real, live bug while wiring this, not a test artifact:** auth.check_token() crashed with TypeError on TypeError: unsupported operand types... whenever the presented value was None -- which is exactly what request.cookies.get() returns on every normal request with no cookie sent (the majority case, e.g. every first-ever visit); the function only guarded stored is None, not presented is None. Caught by a new test (test_check_token_rejects_when_nothing_presented) before pairing.py was even finished, fixed in auth.py itself with a one-line guard. Test-first throughout: new tests/test_capture_pairing.py (5 cases against a REAL aiohttp server: correct PIN admits+sets cookie, wrong PIN serves form not page, no PIN/no cookie serves form, valid cookie alone admits, remember_device=False admits but sets no cookie); updated test_capture_assets.py (pin in the client URL); updated test_capture_web.py (server now needs pin/remember_device); new tests/test_first_light_pairing.py (end-to-end: start a real first_light.run(), fetch the EXACT url on_ready receives against the live server, assert it actually admits); updated test_first_light_run.py and daemon_helpers.py for the new required parameters. Every new test confirmed failing before its fix. make check green: 252 tests (was 244), lint and format clean, every touched/new file under the 200-line cap. ROADMAP M6: the "Remembered device", "Device token generated on successful PIN pairing", "Exactly one remembered device" and "Config toggle to disable remembering" checklist lines ticked [~] (built and test-verified, NOT yet human-verified against a real tablet/browser). Docs updated (ROADMAP "where I am" replaced, not appended). User rejected building create-on-connect in the same pass after I scoped it ("dont build both, just the first one. this was a bad idea") -- it remains the next, large, dedicated M6 session. |
 | 2026-08-09 | M6 | **Create-on-connect landed across 10 files.** Built in two focused commits this session: the sizing module (sizing.py, D27 — resolution math, long-edge cap at 1920, /8 rounding) and the full create-on-connect wiring. New `capture/control.py` (WebSocket route for the client size report with auth via `pairing.is_authenticated()`), editorial update to vendored `vnc_lite.html` (opens /control before connecting RFB, reports screen size + devicePixelRatio), `first_light_helpers.py` split out from `first_light.py` (lan_ip/generate_password), and a fundamental reordering of `first_light.run()` which now waits for client report or connect_timeout before `backend.create()`. Callers updated throughout (daemon_cli.py passes connect_timeout, first_light_cli.py catches TimeoutError for clean exit). Every existing test updated for the new flow, new tests for timeout and client-report paths — all 270 tests green (was 262 for the previous couple of sessions, unchanged count due to test rewrites replacing rather than adding). Non-user-verified against a real tablet. D28 corrected (WebSocket stays-open claim was aspirational — it closes after the reply today, reconnect hook deferred). ROADMAP M6 checklist: client-report, create-on-connect, timeout, sizing, and fallback items all switched from `[ ]` to `[~]`. Web-server / bridge / stable-port ticked `[x]` (confirmed working since M4.5). Remaining unticked: reconnect, fullscreen/wake-lock, VNC lockdown. |
+| 2026-08-10 | M6 | **Reconnect groundwork, session 1 of the deferred reconnect work: the disconnect signal itself, not the state machine.** Planned in plan mode first — three design questions (heartbeat vs. keep-open detection, what happens after a reconnect timeout expires, how big this session's slice should be) answered by the user before any file was touched. Built D29: `capture/control.py`'s `make_handler()` gained an optional `on_disconnect: Callable[[], None] | None = None` — when omitted (every existing caller), behaviour is byte-for-byte D28's; when provided, the `/control` WebSocket stays open after the size-report reply (`async for` over the `WebSocketResponse`) and `on_disconnect()` fires exactly once when the client's end closes. `capture/web.py::start()` grew a matching passthrough parameter. Mid-plan, found that keeping only the *server's* end open wasn't enough — `vnc_lite.html` was closing its own end right after reading the reply, so the signal would never fire for real; flagged this to the user and folded a small, scoped client-side fix into the same session (deleted the `ws.close()` call in `onmessage`, moved the `WebSocket` from a function-local `const` to a module-scoped `controlSocket` so it isn't a GC candidate) rather than shipping a signal nothing exercises end-to-end. No fullscreen/wake-lock JS touched — out of scope, unrelated. Test-first: new `tests/test_capture_control_disconnect.py` (4 cases — fires once on real close, never fires when not provided, never fires on the unauthenticated/malformed-JSON error paths) written and confirmed failing (`TypeError: start() got an unexpected keyword argument 'on_disconnect'`) before `on_disconnect` existed. All 8 existing `test_capture_control*.py` tests pass completely unchanged. `make check` green at 274 tests (was 270), lint and format clean. **Explicitly NOT built this session, same staging D28 used:** `first_light.py` still tears the monitor down unconditionally on `stop_event` — nothing in the real `on`/`first-light` flow passes `on_disconnect` yet, so this signal is fully tested in isolation but not yet wired into anything a user would notice. The actual state machine (keep the monitor alive on disconnect, tear down only after `config.reconnect_timeout`, allow a fresh create-on-connect afterward, per BRIEF §5.7) is still queued as its own future session. Not yet user-verified against a real tablet — meaningfully testable only once that future session exists. |
 ```
 
 ---
@@ -808,3 +809,63 @@ you and the AI both read.*
    capture strings was M6's designated first task; M4.5 satisfied it. See M6's
    checklist.
 ---
+
+---
+
+## Where I am right now
+
+> **M6 — create-on-connect is LIVE `[~]` (2026-08-09).**
+> `make check` green at 270 tests. **None of this has been user-verified
+> against a real tablet yet.**
+>
+> **This session: the core create-on-connect flow landed across 10 files.**
+> `monlet on` and `first-light` no longer create the virtual monitor
+> eagerly — they wait for the tablet's browser to report its screen size
+> over `/control` (WebSocket, `capture/control.py`) before calling
+> `backend.create()` at the tablet's actual aspect ratio (via `sizing.py`,
+> D27). If no client connects within `config.connect_timeout` (300s default),
+> `first-light` exits cleanly with a message and `monletd` reports the
+> timeout via `status`, staying up for an explicit `off` — nothing was
+> ever created.
+>
+> **The pieces that landed this session:**
+>
+> 1. **`capture/control.py`** — WebSocket route `GET /control`, auth via
+>    `pairing.is_authenticated()`, injected `on_client_report` callback.
+>    Closes after the size report (reconnect-detection hook saved for the
+>    dedicated reconnect session, D28 corrected to match the code).
+> 2. **`first_light.py` rewritten** — `run()` now waits for client report
+>    or `connect_timeout` before creating, instead of eager
+>    `backend.create()`. `_on_server_ready` hook added for tests.
+> 3. **Vendored `vnc_lite.html` edited** — opens `/control` WebSocket on
+>    page load, sends `{width: screen.width, height: screen.height,
+>    devicePixelRatio}`, then connects RFB. Falls back gracefully on old
+>    daemons / network errors.
+> 4. **`sizing.py` (D27)** — target resolution math wired in: physical
+>    pixels via DPR, long-edge capped at 1920, rounded to /8.
+> 5. **`daemon.py`/`daemon_cli.py`** — `connect_timeout` threaded through,
+>    `TimeoutError` caught and surfaced via `status`.
+> 6. **`first_light_helpers.py`** — `lan_ip()` and `generate_password()`
+>    split out to keep first_light.py under the 200-line cap.
+> 7. **`pairing.is_authenticated()`** — extracted shared auth check (D28)
+>    used by both `/vnc_lite.html` and `/control`.
+> 8. **Tests first, then implementation** — new tests for timeout path,
+>    client-report sizing path. Existing daemon/first_light tests updated
+>    for the new flow. All tests fake the runner, never touch a real display.
+>
+> **One bug fixed today:** D28's text claimed the control WebSocket stays
+> open (for future reconnect detection), but the code closed it immediately
+> after the reply. Corrected in place — the persistent-connection behaviour
+> lands in the dedicated reconnect session.
+>
+> **Still left in M6, unticked in the checklist below:**
+> - **Reconnect as a first-class path** (daemon state machine,
+>   connect/reconnect timeouts — "new daemon state machine" the roadmap
+>   already scoped as a dedicated session)
+> - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
+> - **VNC port lockdown** (D7 — a requirement, not polish)
+> - **Quality setting lives in config** (exists but unread)
+>
+> **Next up:** reconnect handling — the daemon state-machine rewrite that
+> was deliberately deferred until after create-on-connect landed. After
+> that: fullscreen/wake-lock JS edits, then VNC port lockdown.

@@ -892,3 +892,75 @@ teardown was also exercised once and worked without incident.
   decision; the message schema was locked in from BRIEF §5.5's text
   ("screen dimensions and devicePixelRatio"). Not yet verified against a
   real tablet's WebSocket connection.
+
+## D29 — Disconnect signal: keep `/control` open on opt-in, `on_disconnect()` takes no arguments
+
+- **Date:** 2026-08-10 · **Status:** Settled, implemented, **not yet
+  user-verified against a real tablet**
+- **Decision:** `src/monlet/capture/control.py`'s `make_handler()` gains a
+  second optional callback, `on_disconnect: Callable[[], None] | None =
+  None`. When `None` (every existing caller), behaviour is byte-for-byte
+  what D28 shipped: the socket closes right after the size-report reply.
+  When provided, the socket is kept open after the reply — `async for` over
+  the `WebSocketResponse` blocks until aiohttp reports a close/error, then
+  `on_disconnect()` fires exactly once. `capture/web.py`'s `start()` grew a
+  matching `on_disconnect=None` passthrough. `vnc_lite.html` was edited to
+  match: it no longer calls `ws.close()` itself after parsing the reply,
+  and the socket is stored in a module-scoped `controlSocket` variable
+  instead of a function-local one so there's an explicit reference keeping
+  it alive after `reportScreenSize()` returns.
+  - **This is the signal only, not the state machine.** `first_light.py`
+    still tears the monitor down unconditionally on `stop_event`, and
+    nothing calls `on_disconnect` from the real `on`/`first-light` flow yet
+    — no caller passes it. `docs/BRIEF.md` §5.7's actual behaviour (keep
+    the monitor alive on disconnect, tear down only after
+    `config.reconnect_timeout`, allow a fresh create-on-connect afterward)
+    needs `first_light.py` rewritten into an actual connect/disconnect/
+    reconnect loop. That is deliberately a separate, larger session — D28
+    made the same call for the same reason (get a small, fully-tested piece
+    in before touching the bigger control flow it feeds).
+  - **Why `on_disconnect()` takes no arguments:** the only thing anything
+    downstream needs to know right now is "the client is gone" — not
+    whether the tab was closed cleanly or the connection just died. Adding
+    a `clean: bool` parameter would mean handling aiohttp's close-code
+    distinctions for a case nothing consumes yet; simpler to add later if
+    something actually needs it than to guess the shape now.
+  - **Why the client-side edit couldn't wait for a future session:**
+    keeping the *server's* end of the socket open is not enough on its own
+    — `vnc_lite.html` was closing its own end immediately after reading the
+    reply (`ws.close()` right in `onmessage`), so `on_disconnect` would
+    have fired right after every single connection, which carries no
+    information. The fix is genuinely small (delete one `ws.close()` call,
+    keep a reference so the object isn't a GC candidate) and has no
+    dependency on the fullscreen/wake-lock JS work still queued for later
+    in M6 — so it shipped alongside the server-side change rather than
+    leaving a signal nothing exercises end-to-end.
+  - **Old daemons / network errors still fall through cleanly:** the
+    `onerror` path (WebSocket never connected at all — old daemon with no
+    `/control` route, or a network blip) still closes and resolves exactly
+    as before; only the success path changed.
+- **Rejected:** a heartbeat message sent periodically over the open socket,
+  to detect a silently-dead TCP connection (phone yanked out of Wi-Fi range
+  mid-sleep) faster than TCP's own timeouts would. Deferred, not ruled out
+  — `async for` in `control.py` already ignores any message that isn't a
+  close/error, so a heartbeat can be added later without touching this
+  session's code again. Not worth the added client-side timer and message
+  schema before the state machine that would consume it exists.
+- **Test-first:** 4 new tests in `tests/test_capture_control_disconnect.py`
+  (split from `test_capture_control.py`/`test_capture_control_errors.py`,
+  already at 165/147 lines with no room under the 200-line cap), written
+  before the `on_disconnect` parameter existed, confirmed failing
+  (`TypeError: start() got an unexpected keyword argument 'on_disconnect'`),
+  then implemented. All 8 existing `test_capture_control*.py` tests pass
+  unchanged — confirms the opt-in adds zero behavior change for every
+  caller that doesn't ask for it. `make check` green at 274 tests (was 270).
+- **Source:** this session, scoped with the user before writing code —
+  three explicit design questions (heartbeat vs. keep-open, what happens
+  after a reconnect timeout expires, and how big this session's slice
+  should be) answered before any file was touched. The client-side JS
+  question (does the fix require touching `vnc_lite.html` this session)
+  came up mid-plan once the server-only approach was found to be
+  insufficient on its own, and was resolved the same way. Not yet verified
+  against a real tablet — the earliest that's meaningfully testable is once
+  a future session wires `on_disconnect` into `first_light.py`'s actual
+  control flow, since today nothing real calls it.
