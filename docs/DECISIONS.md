@@ -1072,8 +1072,8 @@ teardown was also exercised once and worked without incident.
 
 ## D32 — Wait for stream_ready before replying to /control (bridge race)
 
-- **Date:** 2026-08-10 · **Status:** Settled, implemented, **not yet
-  user-verified against a real tablet**
+- **Date:** 2026-08-10 · **Status:** Settled, implemented, **user-verified
+  against a real phone 2026-08-10**
 - **Decision:** The `/control` handler (`capture/control.py`) now awaits
   a `stream_ready` asyncio.Event before sending the size-report reply.
   `first_light.py` creates the event at start, passes it through
@@ -1130,6 +1130,89 @@ teardown was also exercised once and worked without incident.
 - **Design question deferred:** should rotation signals travel back over
   the `/control` WebSocket (it stays open after the size report when
   `on_disconnect` is set), or should the browser report each rotation as
-  a fresh `/control` message? The former is already wired (the socket
+  a    fresh `/control` message? The former is already wired (the socket
   stays open), but neither server nor client acts on anything after the
   first report.
+
+## D33 — PIN entry form must round-trip every URL param it was given
+
+- **Date:** 2026-08-10 · **Status:** Settled, implemented, **user-verified
+  on a real phone**
+- **Problem:** An HTML GET form (`<form method="get">`) replaces the
+  entire query string — params not re-submitted as hidden fields are
+  silently dropped. `vnc_lite.html` reads `scale` and `view_only` from
+  the URL with a `false` default:
+
+  ```js
+  rfb.scaleViewport = readQueryVariable('scale', false);
+  rfb.viewOnly      = readQueryVariable('view_only', false);
+  ```
+
+  Dropping `scale` renders the full framebuffer 1:1 inside a phone-sized
+  div — the empty top-left corner of the desktop, i.e. a grey screen.
+  Dropping `view_only` silently breaks the viewport-only guarantee
+  (AGENTS.md).
+- **First fix attempt was wrong.** The prior commit (3719454) embedded
+  `vnc_password` as a hidden field, aiming at the password parameter.
+  Verified with curl that the password was in the form, but the grey
+  screen persisted — so password was never the cause. The commit was
+  reverted.
+- **Decision:** The PIN form round-trips every connection param from the
+  request's own query string as hidden `<input>` fields, from a **fixed
+  allowlist** (`port`, `password`, `view_only`, `scale`, `host`, `path`).
+  HTML-escaped so a hostile query param cannot inject arbitrary form
+  fields.
+- **Discovery method, not guesswork.** The cause was identified by
+  fetching the form with curl and reading what `vnc_lite.html` does with
+  each parameter. Three earlier explanations (auth problem, bridge race
+  re-manifestation, unfired `stream_ready`) were all wrong and were
+  stated as facts — a procedural failure. The AGENTS.md "never say you
+  know what you haven't measured" rule now applies with real force.
+
+## D34 — Bare hand-typed URL has no params for the form to round-trip
+
+- **Date:** 2026-08-10 · **Status:** Settled, implemented, **user-verified
+  on a real phone**
+- **Problem:** D33 only fixed the case where the incoming URL already had
+  params (e.g. a scanned QR). Typing `192.168.X.X:7842/vnc_lite.html` by
+  hand carries none — nothing to round-trip, so the form was still empty.
+  Submitting only `?pin=<n>` meant `password` → `undefined` (noVNC calls
+  `prompt()`, invisible on mobile), `scale` → `false` (grey screen),
+  `view_only` → `false` (input not suppressed).
+- **Decision:** `pairing.make_handler()` takes `vnc_password` and
+  `bridge_port` — the **server** knows these; the user typing a bare
+  address cannot be expected to. The form falls back to these plus
+  `view_only=true`/`scale=true`. Request query params still win in
+  `_hidden_fields()`, so a QR-scanned URL that happens to hit the PIN
+  page (e.g. wrong PIN) keeps exactly what it arrived with.
+- **Measured before claiming.** Curl against the running server: bare
+  URL → form now has 5 hidden fields (before: 0). Submitting the form →
+  real noVNC page (before: form served again for a bare URL, grey screen
+  on the real page).
+
+## D35 — `status` must stop reporting "ready" once serving has stopped
+
+- **Date:** 2026-08-10 · **Status:** Settled, implemented, **live-verified**
+- **Problem (measured on the real machine):** Daemon PID alive 4h04m.
+  `monlet status` → exit 0, "monlet is running", plus a QR code. `ss
+  -ltn` → nothing listening on 7842. From the daemon's own log: started
+  13:53:34, no client connected, `connect_timeout` (300s default) fired,
+  `first_light.run()` returned and tore the web server down — but
+  `state.ready` was set once by `on_ready()` and never cleared.
+- **Compounding factor:** `cmd_status` checks `ready` **before** `error`
+  (D30's ordering), so the stored `"No client connected within 300s."`
+  message was unreachable. The user was told everything was fine and
+  handed a QR code pointing at a dead port.
+- **Decision:** `_State.serving_stopped()` clears `ready`/`url`/`pin`.
+  `error` is deliberately kept — whoever stopped us may have set it, and
+  it is the only remaining explanation for why there is nothing to show.
+  Called in a `finally` block in `run_first_light()` so no future branch
+  can resurrect this bug by forgetting a single call site.
+- `cmd_status`'s else branch (not ready, no error) no longer asserts
+  "monlet is starting..." — the state is now genuinely ambiguous
+  (starting up, or already stopped) since the ready flag clears on both
+  paths.
+- Also discovered while investigating: `config.load()` is a TODO that
+  returns defaults unconditionally — a user-proposed `connect_timeout =
+  5` in `~/.config/monlet/config.toml` was silently ignored. Plan for
+  fixing this is in `docs/PLANS/config-load-toml.md`.

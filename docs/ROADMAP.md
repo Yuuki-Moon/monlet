@@ -25,33 +25,47 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **M6 — create-on-connect is LIVE `[~]` (2026-08-10, D30/D31/D32).**
-> `make check` green at 280 tests. **Partially user-verified on a real
-> phone today:** QR scan works, aspect ratio correct, streaming works.
-> Rotation doesn't follow the device (Known bugs #1).
+> **M6 — create-on-connect is LIVE `[x]` (2026-08-10, D30–D35).**
+> `make check` green at 289 tests. **User-verified on a real phone and
+> desktop browser:** QR scan works, manual-PIN path works, grey screen
+> gone on both paths, aspect ratio correct, streaming works. Viewport-only
+> guarantee intact on all paths (measured, not assumed — D33/D34).
 >
-> **Three bugs fixed this session, all from the create-on-connect rewrite
-> (d47162c, 2026-08-09):**
+> **Six bugs found and fixed this session (2026-08-10), all live-verified
+> against the running daemon:**
 >
-> 1. **Chicken-and-egg `on` hang (D30):** `on_ready` now fires immediately
->    after server start; bridge port sent in `/control` reply.
-> 2. **Daemon-shutdown hang (D31):** `off` before a client arrived blocked
->    for `connect_timeout` (300s). Fixed: `asyncio.wait(FIRST_COMPLETED)`.
->    Live-verified: 0.2s teardown, `"monletd stopped"` logged.
-> 3. **Bridge race (D32):** `/control` replied before websockify was
->    listening → first load always needed refresh. Fixed: `stream_ready`
->    event awaited before reply. **NOT yet user-verified on a real phone
->    with this fix — that's the immediate next step.**
+> 1. **on_ready timing (D30):** `on_ready` fired only after client connect,
+>    making `monlet on` hang. Fixed: fires immediately after server start;
+>    bridge port sent in `/control` reply.
+> 2. **Daemon-shutdown hang (D31):** `off` before any client blocked
+>    `connect_timeout` (300s). Fixed: `asyncio.wait(FIRST_COMPLETED)`.
+> 3. **Bridge race (D32):** `/control` replied before websockify listened
+>    → first load needed refresh. Fixed: `stream_ready` event.
+> 4. **PIN form dropped query params (D33):** HTML GET form replaces the
+>    query string, so `scale`/`view_only` were lost → 1:1 rendering =
+>    grey screen on a phone, input not suppressed. Fixed: form round-trips
+>    params as hidden fields from a fixed allowlist.
+> 5. **Bare URL had no params (D34):** Round-tripping only helps if the
+>    URL carried params; a hand-typed address carries none. Fixed: server
+>    supplies its own defaults (password, port, scale=true, view_only=true).
+> 6. **Zombie daemon (D35):** `status` reported "running" + QR for a web
+>    server that was torn down (`connect_timeout` fired, state.ready never
+>    cleared). Fixed: `_State.serving_stopped()` in a `finally`.
+>
+> **Also done:** QR in `status` output (terminal-free recovery).
+> **Raised file-size cap 200 → 250** (AGENTS.md, plugin, ROADMAP).
 >
 > **Still left in M6, unticked in the checklist below:**
 > - **Reconnect as a first-class path** — state machine unbuilt
 > - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
 > - **VNC port lockdown** (D7 — a requirement, not polish)
 > - **Quality setting lives in config** (exists but unread)
+> - **Rotation follows the device** (Known bugs #1)
 >
-> **Next up:** user tests the D32 fix on their phone (scan QR on fresh
-> load — the picture should appear without manual refresh). After that:
-> reconnect state machine.
+> **Next up:** Implement `config.load()` — reads `config.toml` from disk
+> (plan in `docs/PLANS/config-load-toml.md`). Today it's a TODO that
+> returns defaults unconditionally, and a user-proposed `connect_timeout
+> = 5` was silently ignored, a real footgun.
 
 ---
 
@@ -497,6 +511,29 @@ written for it now** — the seams that support them exist for v1.0 reasons anyw
 - [ ] **Manual rotation button** — auto-hiding on-screen button for devices
   without a gyroscope. Requested 2026-08-10 alongside the orientation-resize
   feature (Known bugs #1).
+- [ ] **Connect-without-QR choice + multiple devices** — a client that opens
+  the endpoint directly (no QR) may choose to attach to an existing virtual
+  monitor or create a new one; support several devices sharing one virtual
+  monitor or each having their own. The oldest still-connected device's
+  resolution and rotation govern the shared monitor. Requested 2026-08-10;
+  overlaps with "Multiple simultaneous virtual screens" above.
+- [ ] **Self-hiding disconnect button + terminal-free session** — a
+  self-hiding button on the client UI that terminates the active connection;
+  pressing it with no other device connected ends the whole session. If the
+  user opens the URL while no monitor is active, a new session starts without
+  needing the terminal. Normal operation unchanged. Requested 2026-08-10.
+- [ ] **USB cable as a network adapter (usbmuxd-style tethering)** — use a
+  USB cable as the link between phone and PC instead of Wi-Fi, a wired
+  second-screen connection. Idea only, not a plan. **Conflicts with the
+  `[-] USB / wired transport` cut item above** — would need that line
+  un-cut and a decision record in `docs/DECISIONS.md` before any code.
+  Requested 2026-08-10.
+- [ ] **NiceGUI web control panel for a completely terminal-less
+  operation** — run everything (start/stop, settings, config) from a
+  browser page served by the app instead of the terminal. Idea only, not a
+  plan; shares the "terminal-free session" theme with the item above but
+  is its own scope (a whole admin UI, not just a disconnect button).
+  Requested 2026-08-10.
 
 ## The modularity budget
 
