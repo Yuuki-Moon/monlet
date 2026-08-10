@@ -1275,3 +1275,91 @@ teardown was also exercised once and worked without incident.
   share an open socket but rotation works even without the reconnect
   machine being built, because a page reload is a fresh connect
   regardless."
+
+## D37 — Rotation root cause was screen.* not swapping on iOS, not the D36 design
+
+- **Date:** 2026-08-10 · **Status:** Settled, implemented, **user-verified
+  on a real iPhone** ("Verified and everithing is working perfectly")
+- **The D36 destroy+create design was correct.** The bug that prevented
+  rotation from working on the first attempt was one layer up: client-side
+  detection never fired at all, so the server-side destroy+create machinery
+  (D36) was never reached.
+- **Root cause:** the original detection compared `screen.width`/
+  `screen.height` before and after a `resize` event. This works on Android,
+  where `screen.*` swaps with orientation. **iOS Safari keeps `screen.*`
+  constant across rotation** — it always reports the device's physical
+  portrait dimensions, regardless of current orientation. The guard
+  therefore always evaluated "unchanged" and silently returned, and no
+  resize report was ever sent.
+- **Confirmed by process forensics, not guesswork:** `state.json` still
+  showed the original `888x1920` size; exactly one `krfb-virtualmonitor`
+  process (never restarted, meaning destroy+create never ran); the
+  `/control` WebSocket stayed open ~4 minutes with zero further traffic
+  after the initial size report.
+- **Fix:** detection switched from raw dimension comparison to orientation
+  flip — `window.innerWidth >= window.innerHeight ? 'landscape' :
+  'portrait'`. `innerWidth`/`innerHeight` (the visible viewport) DO change
+  correctly on rotation on both iOS and Android, unlike `screen.*` on iOS.
+  A ~10% size-change tolerance was added alongside the orientation check so
+  Safari's URL bar showing/hiding (which shrinks `innerHeight` without
+  changing orientation) doesn't trigger a rebuild. The original
+  false-positive concern the `screen.*` comparison was meant to solve — an
+  on-screen keyboard opening — is still filtered, because a keyboard does
+  not flip orientation either.
+- **Second bug found by the same investigation:** the *initial*
+  create-on-connect report (`reportScreenSize()` in `vnc_lite.html`) also
+  used `screen.*`. On iOS this meant connecting while already in landscape
+  produced a portrait monitor from the very first frame — a bug distinct
+  from rotation, previously unnoticed because manual testing had only ever
+  connected in portrait. Fixed by switching the initial report to
+  `innerWidth`/`innerHeight` as well.
+- **Third bug found:** `first_light_helpers.make_resize_handler()`'s
+  handler read `current_size["width"]` with bracket access. `current_size`
+  starts as `{}` and is only populated after the first `create()`; a
+  resize arriving before that (a real race — the /control route is live
+  the moment the web server starts) raised `KeyError`, silently swallowed
+  by `control.py`'s exception handler into an unhelpful `{"ok": false,
+  "error": "'width'"}`. Fixed with `.get()` plus an explicit guard that
+  replies `{"ok": false, "error": "monitor not yet created"}` instead.
+- **Fourth bug, a regression I introduced while fixing this and shipped
+  once already:** an edit meant to modify the existing
+  `web_module.start()` call in `first_light.py` instead inserted a
+  *second* call. The first bound the real config port (7842) successfully;
+  the second crashed with `OSError 98 (address already in use)` before the
+  `try/finally` block, so the first server's port was never released and
+  the daemon hung mid-startup. **Invisible to the entire test suite**
+  because every test passes `web_port=0` (OS picks a free ephemeral port
+  per call), so duplicate calls never collided in tests — only the fixed
+  real port. Root-caused via `ps`/`ss` process forensics after the user
+  reported `monlet on` hanging in production. Fixed; added
+  `test_web_server_is_started_exactly_once`, which counts `start()` calls
+  directly via monkeypatch rather than relying on port collisions, so this
+  exact shape of regression cannot recur silently.
+- **Logging added, previously absent entirely.** Neither `control.py` nor
+  `first_light_helpers.py` logged anything on the resize path, which is
+  why diagnosing the above took `ps`/`ss`/`state.json` forensics instead
+  of `tail -f monlet.log`. Added `logging.info`/`.warning` at every
+  decision point (report received, no-op vs rebuild, race guard, bridge
+  restart, exceptions) via the daemon's existing `basicConfig` — lands in
+  `~/.local/state/monlet/monlet.log`.
+- **Diagnostic tooling kept, not removed, gated behind `?debug=true`:** a
+  live on-screen readout (`screen.*`, `innerWidth/innerHeight`, `dpr`,
+  both `screen.orientation.type` and the computed `innerWidth`-based
+  orientation) plus `{"diag": true, ...}` messages sent to `/control` on
+  every `resize`/`orientationchange` and logged server-side. `diag`
+  messages are never dispatched to `on_resize` regardless of what fields
+  they carry (tested explicitly, including a diag message shaped like a
+  real resize report). Off by default; normal use sees and sends none of
+  it. Kept per explicit user request as a debug feature for the next
+  platform-specific viewport quirk, rather than deleted after this
+  session the way a throwaway diagnostic normally would be.
+- **Tests:** 4 new — `test_capture_control_diag.py` (3: diag logged +
+  acked without triggering `on_resize`; diag with resize-shaped fields
+  still doesn't resize; diag then a real resize still works) and
+  `test_first_light_helpers_resize.py`
+  `test_race_resize_before_initial_create_returns_error_not_crash` (1).
+  Plus the exactly-once regression test above. `make check`: 310 → 314.
+- **What this changes about D36:** nothing in the server-side design.
+  D36's destroy+create decision, the mutable `bridge_handle`/
+  `current_size` containers, and the page-reload-over-noVNC-reconnect
+  choice all held up unmodified once the client actually reached them.

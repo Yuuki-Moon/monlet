@@ -25,23 +25,56 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **M6 — rotation resize `[~]` (2026-08-10).**
-> `make check` green at 309 tests (+12 rotation tests; 297 → 309).
-> Known bug #1 (orientation doesn't follow the device) is built and
-> auto-tested but **not yet human-verified against a real tablet**:
-> rotate mid-stream and confirm the monitor follows without a reload.
+> **M6 — rotation resize `[x]` (2026-08-10). User-verified on a real
+> iPhone: "Verified and everything is working perfectly."**
+> `make check` green at 314 tests (297 → 309 rotation build, → 314
+> diag/logging/fix round). Known bug #1 (orientation doesn't follow
+> the device) is fixed and confirmed working.
 >
-> **Design (D36):** kscreen-doctor set_mode() does NOT cause
-> krfb-virtualmonitor to update its VNC framebuffer — confirmed by
-> live spike. The rotation fix therefore goes through
-> destroy()+create() with the new resolution (same create-on-connect
-> sequence), not set_mode(). Client sends a new size report over the
-> already-open /control WebSocket; server stops the bridge, tears
-> down the backend, creates a fresh one at the new size, restarts the
-> bridge, and replies {"ok": true}; client reloads the page to pick
-> up the new VNC framebuffer.  Debounced at 300ms; only fires when
-> screen.width/height actually changed (on-screen keyboard does NOT
-> change screen dimensions, so it is naturally filtered out).
+> **Root cause found live, not the one first assumed.** The original
+> guard compared `screen.width`/`screen.height` before/after resize —
+> works on Android, but **iOS Safari keeps `screen.*` constant across
+> rotation** (always physical-portrait), so the guard always read
+> "unchanged" and never fired. Confirmed by process forensics: one
+> `krfb-virtualmonitor` process, never restarted; `/control` socket
+> open ~4 min with zero further traffic after the first report.
+>
+> **Fix:** detection switched to orientation flip
+> (`innerWidth >= innerHeight`), which is the actual cross-platform
+> signal and is immune to the on-screen-keyboard false positive the
+> original `screen.*` comparison was chasing. A ~10% size-change
+> tolerance filters Safari's URL-bar show/hide. The **initial**
+> create-on-connect report also switched from `screen.*` to
+> `innerWidth/innerHeight` — a second, previously-unnoticed bug: an
+> iOS user connecting while already in landscape got a portrait
+> monitor from the very first frame.
+>
+> **Design (D36, still holds):** kscreen-doctor set_mode() does NOT
+> cause krfb-virtualmonitor to update its VNC framebuffer — confirmed
+> by live spike. Rotation goes through destroy()+create() with the
+> new resolution (same create-on-connect sequence), not set_mode().
+>
+> **Also fixed this session:**
+> - `first_light_helpers.py`'s resize handler raised `KeyError` if a
+>   resize raced the initial create (`current_size` still empty) —
+>   now returns a clean `{"ok": false}` instead of crashing.
+> - **A real production hang**, caused by me: an edit meant to modify
+>   the existing `web_module.start()` call instead inserted a
+>   *second* one, which crashed with `OSError 98` at the real config
+>   port (invisible in tests, which all use `web_port=0` and never
+>   collide). Fixed; added a regression test that counts `start()`
+>   calls directly rather than relying on port collisions.
+> - Zero logging existed on the resize path, which is why diagnosing
+>   the above took process forensics instead of a log line. Added
+>   `logging.info`/`.warning` at every step (report received, no-op
+>   vs rebuild, KeyError guard, exceptions) — lands in
+>   `~/.local/state/monlet/monlet.log` via the daemon's existing
+>   `basicConfig`.
+> - **Debug diagnostic kept, gated behind `?debug=true`** in the URL:
+>   a live on-screen readout (`screen.*`, `innerW/H`, `dpr`, both
+>   orientation types) plus `{"diag": true, ...}` messages logged
+>   server-side. Off by default — normal use sees and sends none of
+>   it. Useful for the next platform-specific viewport bug.
 >
 > **Still left in M6, unticked in the checklist below:**
 > - **Reconnect as a first-class path** — state machine unbuilt
@@ -59,7 +92,7 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 | # | Bug | Found | Impact |
 |---|---|---|---|
-| 1 | [~] **Rotation creates a portrait monitor that doesn't follow the device.** Connect in portrait → portrait virtual monitor; rotate to landscape → monitor stays portrait, viewport letterboxes. `sizing.py` preserves whatever `screen.width`/`screen.height` the browser reports at connect time. | 2026-08-10 | **Built and auto-tested (2026-08-10, D36) — not yet verified by a human against a real tablet.** Rotate mid-stream and confirm the monitor follows. Uses destroy+create (not set_mode()) because krfb-virtualmonitor does not update its VNC framebuffer on live kscreen-doctor resize (confirmed by spike). |
+| 1 | [x] **Rotation creates a portrait monitor that doesn't follow the device.** ~~Connect in portrait → portrait virtual monitor; rotate to landscape → monitor stays portrait, viewport letterboxes.~~ **Fixed 2026-08-10, user-verified on a real iPhone.** Root cause was `screen.width`/`screen.height` staying constant across rotation on iOS Safari — detection switched to orientation flip (`innerWidth`/`innerHeight`), and rotation goes through destroy()+create() (D36) since krfb-virtualmonitor doesn't update its VNC framebuffer on live kscreen-doctor resize. | 2026-08-10 | **Resolved.** See "Where I am right now" above for the full fix writeup. |
 
 ---
 

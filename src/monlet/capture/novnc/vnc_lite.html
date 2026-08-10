@@ -54,6 +54,7 @@
         }
 
         #monletDiag {
+            display: none; /* shown only with ?debug=true, see script below */
             position: fixed;
             bottom: 0; left: 0; right: 0;
             background: rgba(0,0,0,0.78);
@@ -312,10 +313,19 @@
         let lastOrient = window.innerWidth >= window.innerHeight
             ? 'landscape' : 'portrait';
         let rotateTimer = null;
+        // Debug flag: ?debug=true shows the live readout box and sends
+        // {"diag": true, ...} messages to the server log. Off by default
+        // -- normal use never sees this or sends the extra traffic.
+        const monletDebug = readQueryVariable('debug', false) === 'true';
+        if (monletDebug) {
+            var diagEl = document.getElementById('monletDiag');
+            if (diagEl) diagEl.style.display = 'block';
+        }
 
         function _orient(w, h) { return w >= h ? 'landscape' : 'portrait'; }
 
         function _sendDiag(reason) {
+            if (!monletDebug) return;
             if (!controlSocket
                 || controlSocket.readyState !== WebSocket.OPEN) return;
             controlSocket.send(JSON.stringify({
@@ -365,6 +375,7 @@
         // resize; resize only fires when orientation actually flips or
         // dimensions change meaningfully (>10%).
         function _updateDiagBox() {
+            if (!monletDebug) return;
             var el = document.getElementById('monletDiag');
             if (!el) return;
             var sw = screen.width, sh = screen.height;
