@@ -110,10 +110,12 @@ def cmd_status(*, send_command=ipc.send_command) -> int:
         return 0
 
     data = reply["data"]
-    if data["error"]:
-        print(f"monlet failed to start: {data['error']}")
-    elif data["ready"]:
+    if data["ready"]:
         print(f"monlet is running: {data['url']}")
+        if data["error"]:
+            print(data["error"])
+    elif data["error"]:
+        print(f"monlet failed to start: {data['error']}")
     else:
         print("monlet is starting...")
     return 0

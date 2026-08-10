@@ -94,14 +94,13 @@ def test_client_connect_creates_the_monitor_and_on_ready_fires(monkeypatch, tmp_
                     }
                 )
                 reply = await ws.receive_json()
-                assert reply == {"ok": True}
+                assert reply["ok"] is True
+                assert reply.get("bridgePort") == 6080
 
-        # on_ready fires after the client connects.
-        start = asyncio.get_running_loop().time()
-        while asyncio.get_running_loop().time() - start < 5.0:
-            if received_url:
-                break
-            await asyncio.sleep(0.01)
+        # on_ready fires BEFORE the client connects (D30) -- the URL is
+        # available immediately after server_up.
+        await server_up.wait()
+        assert received_url["url"].startswith("http://")
 
         stop_event.set()
         await run_task

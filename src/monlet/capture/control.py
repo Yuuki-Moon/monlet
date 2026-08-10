@@ -44,6 +44,7 @@ def make_handler(
     pin: str,
     on_client_report: Callable[[int, int, float], dict],
     on_disconnect: Callable[[], None] | None = None,
+    bridge_port: int | None = None,
 ):
     """Build the aiohttp WebSocket handler for GET /control.
 
@@ -55,9 +56,13 @@ def make_handler(
     on_client_report(width, height, devicePixelRatio) -> dict: the
     callback that actually creates the virtual monitor (or whatever the
     caller wants to do with the reported size). Its return value is sent
-    back to the browser verbatim. If it raises, the exception message is
-    sent back as {"ok": false, "error": ...} and the WebSocket is closed
-    cleanly.
+    back to the browser. If it raises, the exception message is sent back
+    as {"ok": false, "error": ...} and the WebSocket is closed cleanly.
+    bridge_port, when provided (D30), is appended to the reply dict so
+    the browser knows where to open its RFB connection after the size
+    report -- the bridge port lives in /control's reply rather than the
+    printed URL's query string, so the pre-connect URL (with bridge_port
+    only as a fallback) works before websockify itself has started.
 
     on_disconnect() -> None: optional, no arguments -- this session's job
     is only to say "the client is gone", not why (clean tab close vs.
@@ -123,6 +128,8 @@ def make_handler(
 
         if not isinstance(result, dict):
             result = {"ok": True}
+        if bridge_port is not None:
+            result["bridgePort"] = bridge_port
         await ws.send_json(result)
 
         if on_disconnect is None:

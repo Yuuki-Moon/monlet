@@ -145,7 +145,11 @@
         // Always falls through gracefully -- a missing /control route
         // (old daemon) or a network blip must never prevent the RFB
         // connection from starting.
+        // Returns the bridge port from the /control reply, or null if
+        // the server did not include one (old daemon, in which case the
+        // URL query-param `port` is the fallback -- D30).
         async function reportScreenSize() {
+            let bridgePort = null;
             const pin = readQueryVariable('pin', '');
             const wsProto = window.location.protocol === 'https:'
                 ? 'wss' : 'ws';
@@ -180,7 +184,12 @@
                         if (settled) return;
                         settled = true;
                         clearTimeout(timeoutId);
-                        try { JSON.parse(e.data); } catch (_) { /* ignore */ }
+                        try {
+                            const reply = JSON.parse(e.data);
+                            if (reply.bridgePort) {
+                                bridgePort = reply.bridgePort;
+                            }
+                        } catch (_) { /* ignore */ }
                         // NOT closed here (unlike before this session): the
                         // socket stays open so the daemon can tell a real
                         // disconnect (tab closed, tablet slept) apart from
@@ -220,12 +229,12 @@
                 // WebSocket constructor threw -- old browser or
                 // malformed URL. Fall through to connect RFB.
             }
+            return bridgePort;
         }
 
         // Read parameters specified in the URL query string
         // By default, use the host and port of server that served this file
         const host = readQueryVariable('host', window.location.hostname);
-        let port = readQueryVariable('port', window.location.port);
         const password = readQueryVariable('password');
         const path = readQueryVariable('path', 'websockify');
 
@@ -238,7 +247,11 @@
         // Report screen size before the RFB stream starts so the
         // virtual monitor is created at the right aspect ratio
         // (monlet create-on-connect, docs/BRIEF.md Sec5.5).
-        await reportScreenSize();
+        // The /control reply's bridgePort takes precedence over the
+        // URL query param (D30); the query param is a fallback for
+        // old daemons or when /control is unreachable.
+        let bridgePort = await reportScreenSize();
+        let port = bridgePort || readQueryVariable('port', window.location.port);
 
         // Build the websocket URL used to connect
         let url;

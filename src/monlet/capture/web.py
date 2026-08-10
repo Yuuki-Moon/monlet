@@ -36,6 +36,7 @@ async def start(
     remember_device: bool,
     on_client_report=None,
     on_disconnect=None,
+    bridge_port: int | None = None,
 ) -> Server:
     """Start serving novnc/ and return a handle to the running server.
 
@@ -60,6 +61,11 @@ async def start(
     is also provided (there is no /control route to keep open otherwise).
     Passed straight through to control.make_handler() -- see that
     docstring for what it does and when it fires.
+
+    bridge_port: when provided alongside on_client_report (D30), passed
+    through to control.make_handler() so the /control reply tells the
+    browser where to connect its RFB stream. Optional and backwards-
+    compatible: None means the old behaviour (no bridgePort in reply).
     """
     app = aiohttp_web.Application()
     novnc_dir = assets.novnc_dir()
@@ -79,6 +85,7 @@ async def start(
                 pin=pin,
                 on_client_report=on_client_report,
                 on_disconnect=on_disconnect,
+                bridge_port=bridge_port,
             ),
         )
     # add_static serves the whole novnc_dir() tree, so vnc_lite.html's own

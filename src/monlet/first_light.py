@@ -132,10 +132,38 @@ async def run(
         pin=pin,
         remember_device=remember_device,
         on_client_report=_on_client_report,
+        bridge_port=bridge_port,
     )
+
+    # Build the URL now, before waiting for a client, so the daemon can
+    # report it over IPC and `monlet on` prints it immediately (D30).
+    # bridge_port is known up front -- websockify has not started yet, but
+    # it will bind to this exact port once the client reports its size.
+    # vnc_lite.html gets the bridge port from the /control reply; the
+    # query-param copy here is a fallback for old clients or when /control
+    # is unreachable.
+    url = assets.client_url(
+        host=lan_ip(),
+        web_port=server.port,
+        bridge_port=bridge_port,
+        password=CHANGEME_password,
+        pin=pin,
+    )
+    print(f"Open this on your tablet: {url}")
+    # Pulled forward from M7 (D26) -- typing this URL on a tablet's
+    # on-screen keyboard is annoying enough it wasn't worth waiting.
+    # A scanned QR code skips the PIN entirely (the pin= above); typing
+    # the bare URL by hand lands on capture/pairing.py's entry form.
+    print(qr.render(url))
+    print(f"PIN: {pin}")
+    print(firewall_hint(web_port=server.port))
+
+    if on_ready is not None:
+        on_ready(url, pin)
 
     if _on_server_ready is not None:
         _on_server_ready(server.port, pin)
+
     bridge_handle = None
     try:
         await asyncio.wait_for(client_ready.wait(), timeout=connect_timeout)
@@ -150,27 +178,8 @@ async def run(
         bridge_handle = bridge_module.start(
             runner, bridge_port=bridge_port, vnc_port=vnc_port
         )
-
-        url = assets.client_url(
-            host=lan_ip(),
-            web_port=server.port,
-            bridge_port=bridge_handle.port,
-            password=CHANGEME_password,
-            pin=pin,
-        )
-
-        print(f"Open this on your tablet: {url}")
-        # Pulled forward from M7 (D26) -- typing this URL on a tablet's
-        # on-screen keyboard is annoying enough it wasn't worth waiting.
-        # A scanned QR code skips the PIN entirely (the pin= above); typing
-        # the bare URL by hand lands on capture/pairing.py's entry form.
-        print(qr.render(url))
-        print(f"PIN: {pin}")
-        print(firewall_hint(web_port=server.port))
+        print("Client connected -- streaming.")
         print("Press Ctrl+C to stop.")
-
-        if on_ready is not None:
-            on_ready(url, pin)
 
         await stop_event.wait()
     finally:
