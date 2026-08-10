@@ -28,13 +28,14 @@ def _redirect_xdg_dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
 
 
-async def _start_and_get_ws(*, pin, on_client_report):
+async def _start_and_get_ws(*, pin, on_client_report, bridge_port=None):
     server = await web.start(
         host="127.0.0.1",
         port=0,
         pin=pin,
         remember_device=True,
         on_client_report=on_client_report,
+        bridge_port=bridge_port,
     )
     url = f"http://127.0.0.1:{server.port}/control?pin={pin}"
     return server, url
@@ -163,3 +164,29 @@ def test_existing_token_cookie_admits_without_a_pin():
 
     assert len(calls) == 1
     assert calls[0] == (1024, 768, 1.5)
+
+
+def test_bridge_port_appears_in_the_reply_when_provided():
+    async def scenario():
+        def cb(w, h, d):
+            return {"ok": True}
+
+        server, url = await _start_and_get_ws(
+            pin=PIN, on_client_report=cb, bridge_port=6080
+        )
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.ws_connect(url) as ws:
+                    await ws.send_json(
+                        {
+                            "width": 1920,
+                            "height": 1080,
+                            "devicePixelRatio": 1.0,
+                        }
+                    )
+                    reply = await ws.receive_json()
+                    assert reply == {"ok": True, "bridgePort": 6080}
+        finally:
+            await web.stop(server)
+
+    asyncio.run(scenario())
