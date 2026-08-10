@@ -44,6 +44,7 @@ _ENTRY_FORM = """<!DOCTYPE html>
 <form method="get">
 <input type="text" name="pin" inputmode="numeric" pattern="[0-9]*"
        autofocus maxlength="4">
+<input type="hidden" name="password" value="VNC_PW_PLACEHOLDER">
 <button type="submit">Connect</button>
 </form>
 </body>
@@ -70,13 +71,17 @@ def is_authenticated(request: web.Request, pin: str) -> bool:
     return False
 
 
-def make_handler(*, pin: str, remember_device: bool, novnc_dir):
+def make_handler(*, pin: str, remember_device: bool, novnc_dir, vnc_password: str = ""):
     """Build the aiohttp route handler for GET /vnc_lite.html.
 
     pin/remember_device/novnc_dir are captured in this closure rather than
     read from module-level state, so a fresh handler (and fresh PIN) exists
     per server -- important for tests, which start many short-lived servers
     with different PINs in the same process.
+    vnc_password: the VNC password embedded as a hidden field in the PIN
+    entry form, so manual PIN entry produces a URL with ?password=... just
+    like the QR-encoded URL does. Without it, noVNC hits a prompt() for
+    credentials which is invisible on mobile (grey screen, D32 follow-up).
     """
 
     async def handle_vnc_lite(request: web.Request) -> web.Response:
@@ -103,6 +108,9 @@ def make_handler(*, pin: str, remember_device: bool, novnc_dir):
                     )
             return response
 
-        return web.Response(text=_ENTRY_FORM, content_type="text/html")
+        return web.Response(
+            text=_ENTRY_FORM.replace("VNC_PW_PLACEHOLDER", vnc_password),
+            content_type="text/html",
+        )
 
     return handle_vnc_lite
