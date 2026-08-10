@@ -31,3 +31,4 @@ display-backup/
 # --- opencode local plugin deps (if ever added) ---
 .opencode/node_modules/
 .opencode/bun.lock
+banner.png
