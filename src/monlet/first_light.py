@@ -31,6 +31,7 @@ from .first_light_helpers import (
     announce,
     generate_password,  # noqa: F401 — re-exported for first_light_cli.py
     lan_ip,
+    make_resize_handler,
 )
 from .messages import d7_warning
 from .runner import Runner
@@ -163,7 +164,32 @@ async def run(
         _on_server_ready=_on_server_ready,
     )
 
-    bridge_handle = None
+    bridge_handle: list = []  # [0] = Bridge | empty
+    current_size: dict[str, int] = {}  # populated after first create
+
+    on_resize = make_resize_handler(
+        backend=backend,
+        bridge_module=bridge_module,
+        runner=runner,
+        bridge_port=bridge_port,
+        vnc_port=vnc_port,
+        current_size=current_size,
+        bridge_ref=bridge_handle,
+    )
+
+    server = await web_module.start(
+        host="0.0.0.0",
+        port=web_port,
+        pin=pin,
+        remember_device=remember_device,
+        on_client_report=_on_client_report,
+        on_resize=on_resize,
+        on_disconnect=lambda: None,
+        bridge_port=bridge_port,
+        stream_ready=stream_ready,
+        vnc_password=CHANGEME_password,
+    )
+
     try:
         # Wait for either a client report or a stop command — whichever
         # arrives first (D31). A stop before any client connects must
@@ -197,14 +223,17 @@ async def run(
         )
         backend.create(target_w, target_h)
 
-        bridge_handle = bridge_module.start(
-            runner, bridge_port=bridge_port, vnc_port=vnc_port
+        current_size["width"] = target_w
+        current_size["height"] = target_h
+        bridge_handle.append(
+            bridge_module.start(runner, bridge_port=bridge_port, vnc_port=vnc_port)
         )
         stream_ready.set()
         print("Client connected -- streaming.  Press Ctrl+C to stop.")
 
         await stop_event.wait()
     finally:
-        bridge_module.stop(bridge_handle)
+        if bridge_handle:
+            bridge_module.stop(bridge_handle[0])
         backend.destroy()
         await web_module.stop(server)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import secrets
 import socket
+from collections.abc import Callable
 
 
 def lan_ip() -> str:
@@ -74,3 +75,55 @@ def announce(
 
     if _on_server_ready is not None:
         _on_server_ready(web_port, pin)
+
+
+def make_resize_handler(
+    *,
+    backend,
+    bridge_module,
+    runner,
+    bridge_port: int,
+    vnc_port: int,
+    current_size: dict[str, int],
+    bridge_ref: list,
+) -> Callable[[int, int, float], dict]:
+    """Return a callback that handles a rotation-driven resize report.
+
+    Each call:
+      1. Computes a new target resolution via sizing.target_resolution().
+      2. If unchanged from current_size: no-op, replies {"ok": true}.
+      3. If changed: stop bridge, destroy backend, create backend at new
+         size, restart bridge, update current_size + bridge_ref, reply.
+
+    Spike result (2026-08-10): kscreen-doctor set_mode() does NOT cause
+    krfb-virtualmonitor to update its VNC framebuffer, so the only working
+    path is destroy + recreate — the same create-on-connect sequence.
+    """
+    from . import sizing
+
+    def handler(cw: int, ch: int, dpr: float) -> dict:
+        target_w, target_h = sizing.target_resolution(
+            client_width=cw,
+            client_height=ch,
+            device_pixel_ratio=dpr,
+        )
+        if target_w == current_size["width"] and target_h == current_size["height"]:
+            return {"ok": True, "bridgePort": bridge_port}
+
+        if bridge_ref:
+            bridge_module.stop(bridge_ref[0])
+        backend.destroy()
+        backend.create(target_w, target_h)
+        bridge_ref.clear()
+        bridge_ref.append(
+            bridge_module.start(
+                runner,
+                bridge_port=bridge_port,
+                vnc_port=vnc_port,
+            )
+        )
+        current_size["width"] = target_w
+        current_size["height"] = target_h
+        return {"ok": True, "bridgePort": bridge_port}
+
+    return handler

@@ -10,8 +10,6 @@ Same real-backend + FakeRunner pattern as test_first_light_run.py.
 
 from __future__ import annotations
 
-import pytest
-
 from conftest import backend_with, runner_that_finds_the_output
 from monlet.first_light_helpers import make_resize_handler
 
@@ -28,9 +26,13 @@ class TestMakeResizeHandler:
         bridge_ref: list = [bm.start()]
 
         cb = make_resize_handler(
-            backend=backend, bridge_module=bm, runner=fake,
-            bridge_port=6080, vnc_port=5905,
-            current_size=current_size, bridge_ref=bridge_ref,
+            backend=backend,
+            bridge_module=bm,
+            runner=fake,
+            bridge_port=6080,
+            vnc_port=5905,
+            current_size=current_size,
+            bridge_ref=bridge_ref,
         )
         reply = cb(1080, 1920, 2.0)
         assert reply == {"ok": True, "bridgePort": 6080}
@@ -47,9 +49,13 @@ class TestMakeResizeHandler:
         bridge_ref: list = [bm.start()]
 
         cb = make_resize_handler(
-            backend=backend, bridge_module=bm, runner=fake,
-            bridge_port=6080, vnc_port=5905,
-            current_size=current_size, bridge_ref=bridge_ref,
+            backend=backend,
+            bridge_module=bm,
+            runner=fake,
+            bridge_port=6080,
+            vnc_port=5905,
+            current_size=current_size,
+            bridge_ref=bridge_ref,
         )
         reply = cb(1920, 1080, 1.0)
         assert reply == {"ok": True, "bridgePort": 6080}
@@ -68,9 +74,13 @@ class TestMakeResizeHandler:
         bridge_ref: list = [bm.start()]
 
         cb = make_resize_handler(
-            backend=backend, bridge_module=bm, runner=fake,
-            bridge_port=6080, vnc_port=5905,
-            current_size=current_size, bridge_ref=bridge_ref,
+            backend=backend,
+            bridge_module=bm,
+            runner=fake,
+            bridge_port=6080,
+            vnc_port=5905,
+            current_size=current_size,
+            bridge_ref=bridge_ref,
         )
         cb(1280, 720, 1.0)
         assert current_size == {"width": 1280, "height": 720}
@@ -80,9 +90,13 @@ class TestMakeResizeHandler:
 
     def test_bridge_port_in_reply(self):
         reply = make_resize_handler(
-            backend=_BackendStub(), bridge_module=_FakeBridge(),
-            runner=_FakeRunnerStub(), bridge_port=7842, vnc_port=5905,
-            current_size={"width": 1920, "height": 1080}, bridge_ref=[],
+            backend=_BackendStub(),
+            bridge_module=_FakeBridge(),
+            runner=_FakeRunnerStub(),
+            bridge_port=7842,
+            vnc_port=5905,
+            current_size={"width": 1920, "height": 1080},
+            bridge_ref=[],
         )(1080, 1920, 2.0)
         assert reply["bridgePort"] == 7842
 
@@ -90,6 +104,7 @@ class TestMakeResizeHandler:
         # The function exists — import already happened above.
         assert callable(make_resize_handler)
         import monlet.first_light_helpers
+
         assert monlet.first_light_helpers.make_resize_handler is make_resize_handler
 
 

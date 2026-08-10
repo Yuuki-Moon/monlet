@@ -72,7 +72,9 @@ def test_off_stops_the_daemon_and_tears_down_the_backend(tmp_path, monkeypatch):
 
     server.join()
     assert backend.get_output_name() is None
-    assert fake_bridge.stopped is True
+    # No client ever connected, so no bridge was ever started — stop()
+    # should never have been called on the bridge module.
+    assert fake_bridge.started is False
     # Clean shutdown removes its own socket file so a later `on` can bind
     # without hitting the stale-file path.
     assert not socket_path.exists()

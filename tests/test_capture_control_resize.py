@@ -16,10 +16,14 @@ import pytest
 from monlet.capture import web
 
 PIN = "1234"
+
+
 @pytest.fixture(autouse=True)
 def _redirect_xdg_dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+
+
 async def _size_report_then_resize(ws, report, resize):
     """Send the initial report, read reply, send resize, return both replies."""
     await ws.send_json(report)
@@ -27,6 +31,8 @@ async def _size_report_then_resize(ws, report, resize):
     await ws.send_json(resize)
     second = await ws.receive_json()
     return first, second
+
+
 def test_on_resize_called_with_correct_values():
     resizes = []
 
@@ -36,7 +42,10 @@ def test_on_resize_called_with_correct_values():
 
     async def scenario():
         server = await web.start(
-            host="127.0.0.1", port=0, pin=PIN, remember_device=True,
+            host="127.0.0.1",
+            port=0,
+            pin=PIN,
+            remember_device=True,
             on_client_report=lambda w, h, d: {"ok": True},
             on_resize=on_resize,
         )
@@ -56,10 +65,15 @@ def test_on_resize_called_with_correct_values():
 
     asyncio.run(scenario())
     assert resizes == [(800, 1280, 2.0)]
+
+
 def test_on_resize_reply_reflects_the_callback_return_value():
     async def scenario():
         server = await web.start(
-            host="127.0.0.1", port=0, pin=PIN, remember_device=True,
+            host="127.0.0.1",
+            port=0,
+            pin=PIN,
+            remember_device=True,
             on_client_report=lambda w, h, d: {"ok": True},
             on_resize=lambda w, h, d: {"width": w, "height": h},
         )
@@ -77,6 +91,8 @@ def test_on_resize_reply_reflects_the_callback_return_value():
             await web.stop(server)
 
     asyncio.run(scenario())
+
+
 def test_malformed_subsequent_message_is_ignored_socket_stays_open():
     resizes = []
 
@@ -86,7 +102,10 @@ def test_malformed_subsequent_message_is_ignored_socket_stays_open():
 
     async def scenario():
         server = await web.start(
-            host="127.0.0.1", port=0, pin=PIN, remember_device=True,
+            host="127.0.0.1",
+            port=0,
+            pin=PIN,
+            remember_device=True,
             on_client_report=lambda w, h, d: {"ok": True},
             on_resize=on_resize,
         )
@@ -121,6 +140,8 @@ def test_malformed_subsequent_message_is_ignored_socket_stays_open():
 
     asyncio.run(scenario())
     assert resizes == [(800, 1280, 2.0)]
+
+
 def test_on_disconnect_fires_after_resize_messages():
     disconnects = []
     resizes = []
@@ -131,7 +152,10 @@ def test_on_disconnect_fires_after_resize_messages():
 
     async def scenario():
         server = await web.start(
-            host="127.0.0.1", port=0, pin=PIN, remember_device=True,
+            host="127.0.0.1",
+            port=0,
+            pin=PIN,
+            remember_device=True,
             on_client_report=lambda w, h, d: {"ok": True},
             on_resize=on_resize,
             on_disconnect=lambda: disconnects.append(1),
@@ -155,10 +179,15 @@ def test_on_disconnect_fires_after_resize_messages():
     asyncio.run(scenario())
     assert resizes == [(800, 1280, 2.0)]
     assert disconnects == [1]
+
+
 def test_callback_exception_reported_as_error():
     async def scenario():
         server = await web.start(
-            host="127.0.0.1", port=0, pin=PIN, remember_device=True,
+            host="127.0.0.1",
+            port=0,
+            pin=PIN,
+            remember_device=True,
             on_client_report=lambda w, h, d: {"ok": True},
             on_resize=lambda w, h, d: (_ for _ in ()).throw(
                 RuntimeError("resize failed for a reason")
@@ -179,10 +208,15 @@ def test_callback_exception_reported_as_error():
             await web.stop(server)
 
     asyncio.run(scenario())
+
+
 def test_missing_dimension_reported_as_error():
     async def scenario():
         server = await web.start(
-            host="127.0.0.1", port=0, pin=PIN, remember_device=True,
+            host="127.0.0.1",
+            port=0,
+            pin=PIN,
+            remember_device=True,
             on_client_report=lambda w, h, d: {"ok": True},
             on_resize=lambda w, h, d: {"ok": True},
         )
@@ -203,6 +237,8 @@ def test_missing_dimension_reported_as_error():
             await web.stop(server)
 
     asyncio.run(scenario())
+
+
 def test_multiple_consecutive_resizes_all_land():
     resizes = []
 
@@ -212,7 +248,10 @@ def test_multiple_consecutive_resizes_all_land():
 
     async def scenario():
         server = await web.start(
-            host="127.0.0.1", port=0, pin=PIN, remember_device=True,
+            host="127.0.0.1",
+            port=0,
+            pin=PIN,
+            remember_device=True,
             on_client_report=lambda w, h, d: {"ok": True},
             on_resize=on_resize,
         )
