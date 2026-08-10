@@ -37,6 +37,8 @@ async def start(
     on_client_report=None,
     on_disconnect=None,
     bridge_port: int | None = None,
+    stream_ready=None,
+    stream_ready_timeout: float = 15.0,
 ) -> Server:
     """Start serving novnc/ and return a handle to the running server.
 
@@ -86,6 +88,8 @@ async def start(
                 on_client_report=on_client_report,
                 on_disconnect=on_disconnect,
                 bridge_port=bridge_port,
+                stream_ready=stream_ready,
+                stream_ready_timeout=stream_ready_timeout,
             ),
         )
     # add_static serves the whole novnc_dir() tree, so vnc_lite.html's own

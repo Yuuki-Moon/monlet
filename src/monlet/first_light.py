@@ -124,6 +124,12 @@ async def run(
         client_ready.set()
         return {"ok": True}
 
+    # stream_ready tells the /control handler (capture/control.py) that the
+    # bridge is actually up, so it can send the reply (D32). Without this,
+    # the browser dials the RFB port before websockify is listening and the
+    # first load always needs a manual refresh.
+    stream_ready = asyncio.Event()
+
     server = await web_module.start(
         host="0.0.0.0",
         port=web_port,
@@ -131,6 +137,7 @@ async def run(
         remember_device=remember_device,
         on_client_report=_on_client_report,
         bridge_port=bridge_port,
+        stream_ready=stream_ready,
     )
 
     # Build the URL now, before waiting for a client, so the daemon can
@@ -192,6 +199,7 @@ async def run(
         bridge_handle = bridge_module.start(
             runner, bridge_port=bridge_port, vnc_port=vnc_port
         )
+        stream_ready.set()
         print("Client connected -- streaming.  Press Ctrl+C to stop.")
 
         await stop_event.wait()

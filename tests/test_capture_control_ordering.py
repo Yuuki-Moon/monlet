@@ -24,7 +24,6 @@ import pytest
 
 from monlet.capture import web
 
-
 PIN = "1234"
 STREAM_TIMEOUT = 15.0  # matches control.py's default
 
@@ -52,6 +51,7 @@ def test_reply_does_not_arrive_until_stream_ready_is_set():
             pin=PIN,
             remember_device=True,
             on_client_report=record,
+            bridge_port=6080,
             stream_ready=stream_ready,
         )
         try:

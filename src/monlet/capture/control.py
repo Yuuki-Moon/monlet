@@ -31,6 +31,7 @@ on_client_report (and optionally on_disconnect) to capture/web.py start().
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 
@@ -45,6 +46,8 @@ def make_handler(
     on_client_report: Callable[[int, int, float], dict],
     on_disconnect: Callable[[], None] | None = None,
     bridge_port: int | None = None,
+    stream_ready: asyncio.Event | None = None,
+    stream_ready_timeout: float = 15.0,
 ):
     """Build the aiohttp WebSocket handler for GET /control.
 
@@ -63,6 +66,18 @@ def make_handler(
     report -- the bridge port lives in /control's reply rather than the
     printed URL's query string, so the pre-connect URL (with bridge_port
     only as a fallback) works before websockify itself has started.
+
+    stream_ready, when provided (D32), the handler awaits it BEFORE
+    sending the reply. This lets first_light.run() finish creating the
+    monitor and starting websockify before the browser tries to connect
+    -- without this, the browser dials the RFB port before anything is
+    listening (first load always needed a manual refresh). When None
+    (the default, and every caller before D32), replies immediately as
+    before -- zero behaviour change.
+
+    stream_ready_timeout: if stream_ready is provided but never fires
+    (e.g. backend.create() hung), reply with an error after this many
+    seconds rather than leaving the browser hanging.
 
     on_disconnect() -> None: optional, no arguments -- this session's job
     is only to say "the client is gone", not why (clean tab close vs.
@@ -130,6 +145,22 @@ def make_handler(
             result = {"ok": True}
         if bridge_port is not None:
             result["bridgePort"] = bridge_port
+
+        if stream_ready is not None:
+            # Wait for the bridge to actually start before replying (D32).
+            # Without this, the browser dials the RFB port before
+            # websockify is listening -- first load always needs a refresh.
+            try:
+                await asyncio.wait_for(
+                    stream_ready.wait(), timeout=stream_ready_timeout
+                )
+            except TimeoutError:
+                await ws.send_json(
+                    {"ok": False, "error": "the virtual monitor timed out"}
+                )
+                await ws.close()
+                return ws
+
         await ws.send_json(result)
 
         if on_disconnect is None:
