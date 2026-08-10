@@ -1,0 +1,131 @@
+"""first_light_helpers.py — make_resize_handler: destroy+recreate on rotation.
+
+Spike result (2026-08-10): live kscreen-doctor set_mode() does NOT cause
+krfb-virtualmonitor to update its VNC framebuffer size.  Even a fresh VNC
+connection after set_mode() reports the old size.  The only working path
+is backend.destroy() + backend.create(new_w, new_h) + bridge restart.
+
+Same real-backend + FakeRunner pattern as test_first_light_run.py.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from conftest import backend_with, runner_that_finds_the_output
+from monlet.first_light_helpers import make_resize_handler
+
+
+class TestMakeResizeHandler:
+    def test_no_op_when_resolution_is_unchanged(self, monkeypatch):
+        monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+        fake = runner_that_finds_the_output(extra=12)
+        fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
+        backend = backend_with(fake)
+        backend.create(1080, 1920)
+        bm = _FakeBridge()
+        current_size = {"width": 1080, "height": 1920}
+        bridge_ref: list = [bm.start()]
+
+        cb = make_resize_handler(
+            backend=backend, bridge_module=bm, runner=fake,
+            bridge_port=6080, vnc_port=5905,
+            current_size=current_size, bridge_ref=bridge_ref,
+        )
+        reply = cb(1080, 1920, 2.0)
+        assert reply == {"ok": True, "bridgePort": 6080}
+        assert bm.stop_calls == 0
+
+    def test_destroys_and_recreates_when_resolution_changes(self, monkeypatch):
+        monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+        fake = runner_that_finds_the_output(extra=12)
+        fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
+        backend = backend_with(fake)
+        backend.create(1080, 1920)
+        bm = _FakeBridge()
+        current_size = {"width": 1080, "height": 1920}
+        bridge_ref: list = [bm.start()]
+
+        cb = make_resize_handler(
+            backend=backend, bridge_module=bm, runner=fake,
+            bridge_port=6080, vnc_port=5905,
+            current_size=current_size, bridge_ref=bridge_ref,
+        )
+        reply = cb(1920, 1080, 1.0)
+        assert reply == {"ok": True, "bridgePort": 6080}
+        assert bm.stop_calls == 1
+        assert bm.start_calls == 2  # one from setup, one from resize
+        assert backend.get_output_name() is not None
+
+    def test_updates_current_size_after_resize(self, monkeypatch):
+        monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+        fake = runner_that_finds_the_output(extra=12)
+        fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
+        backend = backend_with(fake)
+        backend.create(1920, 1080)
+        bm = _FakeBridge()
+        current_size = {"width": 1920, "height": 1080}
+        bridge_ref: list = [bm.start()]
+
+        cb = make_resize_handler(
+            backend=backend, bridge_module=bm, runner=fake,
+            bridge_port=6080, vnc_port=5905,
+            current_size=current_size, bridge_ref=bridge_ref,
+        )
+        cb(1280, 720, 1.0)
+        assert current_size == {"width": 1280, "height": 720}
+        # Same-size follow-up is a no-op.
+        cb(1280, 720, 1.0)
+        assert bm.stop_calls == 1
+
+    def test_bridge_port_in_reply(self):
+        reply = make_resize_handler(
+            backend=_BackendStub(), bridge_module=_FakeBridge(),
+            runner=_FakeRunnerStub(), bridge_port=7842, vnc_port=5905,
+            current_size={"width": 1920, "height": 1080}, bridge_ref=[],
+        )(1080, 1920, 2.0)
+        assert reply["bridgePort"] == 7842
+
+    def test_resize_handler_importable(self):
+        # The function exists — import already happened above.
+        assert callable(make_resize_handler)
+        import monlet.first_light_helpers
+        assert monlet.first_light_helpers.make_resize_handler is make_resize_handler
+
+
+# --- fakes ---------------------------------------------------------------
+
+
+class _FakeBridge:
+    def __init__(self):
+        self.start_calls = 0
+        self.stop_calls = 0
+        self._handle = object()
+
+    def start(self, runner=None, *, bridge_port=None, vnc_port=None):
+        self.start_calls += 1
+        return self._handle
+
+    def stop(self, handle):
+        self.stop_calls += 1
+        return True
+
+
+class _BackendStub:
+    """Enough of DisplayBackend for the resize handler to call create/destroy."""
+
+    def create(self, width, height):
+        self._output_name = "Virtual-monlet"
+        return self._output_name
+
+    def destroy(self):
+        self._output_name = None
+        return True
+
+    def get_output_name(self):
+        return getattr(self, "_output_name", None)
+
+
+class _FakeRunnerStub:
+    def which(self, name):
+        return "/usr/bin/" + name
