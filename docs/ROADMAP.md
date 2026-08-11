@@ -79,12 +79,14 @@ If it hasn't been run and checked by a human, it's `[~]`.
 > **Still left in M6, unticked in the checklist below:**
 > - **Reconnect as a first-class path** — state machine unbuilt
 > - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
-> - **VNC port lockdown** (D7 — a requirement, not polish)
+> - **VNC port lockdown** (D7) — **blocked 2026-08-10**: no unprivileged
+>   fix exists for krfb's `0.0.0.0` bind, real fix needs M8 polkit work.
+>   See D7 (`Status: Blocked`) for the full finding.
 > - **Quality setting lives in config** (wired but unread)
 > - **Cursor fix** (noVNC compositing, not cursor-shape encoding)
 >
-> **Next up:** VNC port lockdown, or quality-setting wiring, or
-> reconnect state machine — whichever you prefer.
+> **Next up:** quality-setting wiring, or fullscreen/wake-lock JS edits,
+> or reconnect state machine — whichever you prefer.
 
 ---
 
@@ -329,11 +331,21 @@ Only tick these boxes after *you* have seen each result.
       (Path A). `docs/BRIEF.md` §5.11 rule 3 and D16 both say a seam with no
       real second case is worse than no seam. `capture/` stays concrete
       until a second backend is a real requirement, not a hypothetical.
-- [ ] **SECURITY — lock down the raw VNC port.** `krfb-virtualmonitor` has no
+- [!] **SECURITY — lock down the raw VNC port.** `krfb-virtualmonitor` has no
       bind-address option and listens on `0.0.0.0`, so the VNC port is exposed
       to the whole LAN behind only an 8-char-capped VNC password — bypassing the
       PIN/token auth entirely. Either firewall it or ensure only `localhost`
-      reaches it. **This is a requirement, not polish.** (M1 finding)
+      reaches it. (M1 finding)
+      **BLOCKED 2026-08-10: no unprivileged fix exists within M6 scope.**
+      krfb has no bind flag (checked `--help-all` twice, RESEARCH.md:309 +
+      D22); the bridge's `127.0.0.1` target-side hop
+      (`capture/bridge.py:69`) doesn't help because the LAN peer can reach
+      krfb's own socket directly without going through the bridge. The only
+      remaining lever is an OS firewall rule, which needs root/polkit —
+      explicitly M8 scope per D22. M6 keeps printing `d7_warning()` every
+      run (unchanged); the real fix moves to **M8's "Automatic firewall
+      port-opening, with restore on exit"**, which must *also* close the VNC
+      port to the LAN. See D7 (now `Status: Blocked`) for the full finding.
 - [ ] **Cursor fix:** vendored noVNC must NOT request cursor-shape
       pseudo-encoding, so the server composites the cursor into the frames
       instead (verified possible in M1). Test on a real touch device.

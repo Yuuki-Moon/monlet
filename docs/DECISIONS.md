@@ -228,18 +228,37 @@ teardown was also exercised once and worked without incident.
   referenced `/rewind`, `/btw`, `/rename` and `claude --resume`, none of which
   exist here. Its still-useful parts are in `docs/SESSION-PROMPTS.md`.
 
-## D7 — Security: the raw VNC port must be firewalled (M6 requirement)
+## D7 — Security: the raw VNC port must be firewalled
 
-- **Date:** 2026-08-04 · **Status:** Settled, **not yet implemented**
-- **Decision:** M6 must ensure the raw VNC port is reachable only from
-  `localhost`, or firewall it explicitly. **This is a requirement, not polish.**
-- **Why:** `krfb-virtualmonitor` has **no bind-address option** (checked
-  `--help-all`: only `--port` exists). `ss -tlnp` confirms it listens on
-  `0.0.0.0` and `[::]`. The raw VNC port is therefore reachable from the whole
-  LAN, protected only by an 8-char-capped VNC password — **completely bypassing
-  the app's PIN/token auth**, which only guards the noVNC web page.
+- **Date:** 2026-08-04 · **Status:** **Blocked — no unprivileged fix exists
+  within M6 scope. Deferred to M8 (polkit).** Recording the finding made
+  2026-08-10 so the next session does not re-research it.
+- **Original decision (2026-08-04):** M6 must ensure the raw VNC port is
+  reachable only from `localhost`, or firewall it explicitly.
+- **Why that turned out to need a correction:** the original wording assumed
+  a fix was reachable inside M6 without first confirming how. Re-checked
+  2026-08-10 — `krfb-virtualmonitor` has **no bind-address option** (checked
+  `--help-all` twice, RESEARCH.md:309 and D22): only `--port` exists. `ss
+  -tlnp` confirms it listens on `0.0.0.0` and `[::]`. The raw VNC port is
+  therefore reachable from the whole LAN, protected only by an 8-char-capped
+  VNC password — **completely bypassing the app's PIN/token auth**, which
+  only guards the noVNC web page.
+- **Why no in-process fix is possible:** the project has no way to make
+  krfb bind to `127.0.0.1` itself, and the bridge already connects to it
+  via `127.0.0.1` on websockify's own *target* side
+  (`src/monlet/capture/bridge.py:69`) — that does nothing to stop a LAN
+  peer from speaking raw VNC to krfb's own socket independently. The only
+  remaining lever is an OS firewall rule, which needs root/polkit —
+  explicitly M8 scope per D22.
 - **During M1 testing this was safe only by accident** (ufw happened to block it).
-- **Source:** `RESEARCH.md`, Surprises.
+- **What M6 does instead (unchanged):** print `messages.d7_warning()`
+  naming the real port and the VNC password's weakness, every run. Not a
+  fix — a truthful warning while the real fix waits for M8's polkit
+  plumbing. M8's firewall item (ROADMAP M8 "Automatic firewall port-opening,
+  with restore on exit") will need to *also* close the VNC port to the LAN
+  on top of whatever it does for the web port — that is now the single
+  place D7 actually gets resolved.
+- **Source:** `RESEARCH.md`, Surprises. Re-checked 2026-08-10 against D22.
 
 ## D8 — VNC password is an internal implementation detail
 
