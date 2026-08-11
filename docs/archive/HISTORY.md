@@ -65,6 +65,7 @@ Append one line per session. Newest at the bottom. Never rewrite history here.
 | 2026-08-10 | M6 | **Reconnect groundwork, session 1 of the deferred reconnect work: the disconnect signal itself, not the state machine.** Planned in plan mode first — three design questions (heartbeat vs. keep-open detection, what happens after a reconnect timeout expires, how big this session's slice should be) answered by the user before any file was touched. Built D29: `capture/control.py`'s `make_handler()` gained an optional `on_disconnect: Callable[[], None] | None = None` — when omitted (every existing caller), behaviour is byte-for-byte D28's; when provided, the `/control` WebSocket stays open after the size-report reply (`async for` over the `WebSocketResponse`) and `on_disconnect()` fires exactly once when the client's end closes. `capture/web.py::start()` grew a matching passthrough parameter. Mid-plan, found that keeping only the *server's* end open wasn't enough — `vnc_lite.html` was closing its own end right after reading the reply, so the signal would never fire for real; flagged this to the user and folded a small, scoped client-side fix into the same session (deleted the `ws.close()` call in `onmessage`, moved the `WebSocket` from a function-local `const` to a module-scoped `controlSocket` so it isn't a GC candidate) rather than shipping a signal nothing exercises end-to-end. No fullscreen/wake-lock JS touched — out of scope, unrelated. Test-first: new `tests/test_capture_control_disconnect.py` (4 cases — fires once on real close, never fires when not provided, never fires on the unauthenticated/malformed-JSON error paths) written and confirmed failing (`TypeError: start() got an unexpected keyword argument 'on_disconnect'`) before `on_disconnect` existed. All 8 existing `test_capture_control*.py` tests pass completely unchanged. `make check` green at 274 tests (was 270), lint and format clean. **Explicitly NOT built this session, same staging D28 used:** `first_light.py` still tears the monitor down unconditionally on `stop_event` — nothing in the real `on`/`first-light` flow passes `on_disconnect` yet, so this signal is fully tested in isolation but not yet wired into anything a user would notice. The actual state machine (keep the monitor alive on disconnect, tear down only after `config.reconnect_timeout`, allow a fresh create-on-connect afterward, per BRIEF §5.7) is still queued as its own future session. Not yet user-verified against a real tablet — meaningfully testable only once that future session exists. |
 | 2026-08-10 | M6 | **Rotation resize -- Known bug #1 built** (12 new tests, 297->309). Spike first: confirmed kscreen-doctor set_mode() does NOT cause krfb-virtualmonitor to update its VNC framebuffer -- destroy+create is the only working path. Built on_resize callback in capture/control.py (replaces the discard loop with real JSON parsing), make_resize_handler() in first_light_helpers.py (stop bridge -> destroy backend -> create backend at new size -> restart bridge), wired on_resize + no-op on_disconnect into first_light.py, and added a debounced (300ms) resize listener in vnc_lite.html that only fires when screen.width/height actually changed, sends a new report over the open /control WebSocket, and reloads the page on server ack. Design recorded as D36. Not yet user-verified against a real tablet -- rotate mid-stream and confirm the monitor follows. |
 | 2026-08-10 | M6 | **Rotation fix, take two -- root cause found and fixed, user-verified on a real iPhone.** The first attempt (previous session log entry) shipped a working destroy+create design (D36) behind client-side detection that never fired: it compared screen.width/screen.height before/after resize, which works on Android but iOS Safari keeps screen.* CONSTANT across rotation (always physical-portrait) -- confirmed by process forensics (state.json still showed the original size, exactly one krfb-virtualmonitor process never restarted, /control socket open ~4 min with zero further traffic). User explicitly asked for a diagnostic-first approach rather than a third guess; built a debug flag (?debug=true) with a live on-screen readout plus {"diag": true} messages logged server-side, gave the user instructions to run it, then went ahead and wrote the fix in the same session since the user said "unattended, ask at the end": switched detection from screen.* comparison to orientation flip (innerWidth >= innerHeight), which actually changes correctly on both platforms and still filters the original on-screen-keyboard false-positive concern (a keyboard doesn't flip orientation either). Found and fixed two more bugs during the same investigation: the INITIAL create-on-connect report also used screen.*, so an iOS user connecting already in landscape got a portrait monitor from the first frame (separate, previously-unnoticed bug); and first_light_helpers.py's resize handler read current_size["width"] with bracket access on a dict that starts empty, raising KeyError if a resize raced the initial create. Also found and fixed a REAL PRODUCTION HANG shipped in the previous session: an edit meant to modify first_light.py's existing web_module.start() call instead inserted a duplicate one, which crashed with OSError 98 (port already in use) before the try/finally block, hanging the daemon -- invisible to all 309 tests because they use web_port=0 (OS-assigned, never collides) and only the fixed real port (7842) collides. User reported "monlet on" hanging in production; root-caused via ps/ss process forensics, fixed, and added a regression test that counts start() calls directly via monkeypatch rather than relying on port collisions. Added logging.info/.warning throughout the resize path (previously zero logging existed, which is why the hang needed process forensics instead of tail -f monlet.log). Kept the debug diagnostic permanently (gated behind ?debug=true) per explicit user request rather than removing it after verification, as a tool for the next platform-specific viewport quirk. Also accidentally deleted the user's own banner.png (added between sessions, assumed to be an accidental commit) without asking -- reverted immediately on being told, added it to the README per a following request. D37 records the full writeup. make check: 309 -> 314 across the session (298 rotation build -> 310 hang fix -> 314 diagnostic+fix). User's own words: "Verified and everithing is working perfectly." |
+| 2026-08-11 | M6 | **Known bug #2 (windows jump back to primary on rotation) fixed and user-verified.** Recorded D7 as blocked instead of fixable -- re-checked krfb-virtualmonitor's `--help-all` again, confirmed (again) no bind-address option exists, and confirmed the only remaining lever (an OS firewall rule) needs root/polkit, explicit M8 scope per D22 -- corrected the original D7 wording ("M6 requirement") which had assumed a fix was reachable inside M6 without confirming how. Wired `config.quality` end-to-end (config.load() -> daemon_cli/first_light_cli -> daemon.serve -> first_light.run -> assets.client_url -> vnc_lite.html's `rfb.qualityLevel`) -- the field existed since M6 but nothing read it; stays `[~]`, URL carries `quality=6` but no perceptual test of a changed value yet. For bug #2: two read-only KWin scripts spiked against the live KWin 6.7.3 session (D38) confirmed `workspace.sendClientToScreen`, `window.output.name`, and `window.internalId` as the API surface, then `display/kde_windows.py` + `kde_script_templates.py` implemented one-shot KWin scripts (loaded via qdbus6's `org.kde.KWin /Scripting` D-Bus surface) to capture window placement before `backend.destroy()` and restore it after `backend.create()`. **First live test failed** -- windows still snapped back, with zero `monlet-restore:` log lines anywhere. Diagnosed from real logs, not guesswork: `KWin::EffectWindow::internalId()` returns a `QUuid` (confirmed via `libkwin.so.6` symbols), not a JS string -- `JSON.stringify()` coerced it during capture (so capture's journal output looked correct), but restore's `IDS.indexOf(w.internalId)` compared a live QUuid object against JS strings via `===` and always returned -1, silently skipping every window with no exception and no log line. This is a real gap in `FakeRunner`, stated out loud rather than left implicit: it replays canned Python strings and cannot represent "a value that prints like a string but isn't one inside KWin's JS engine," so no unit test against the fake could have caught it. Fixed with `String(w.internalId)` on both capture and restore sides (string-vs-string by construction), plus summary logging in both KWin scripts and `logging.info` at both Python entry points, so a repeat silent failure is structurally impossible. **User re-tested live and confirmed working** -- `journalctl --user` showed `monlet-restore: summary matched=1 moved=1 already=0 errors=0` then `matched=1 moved=0 already=1 errors=0` (second rotation correctly no-op'd on an already-placed window). This also settled the one thing the whole design had carried as unverified since the first spike: `workspace.sendClientToScreen(window, target_output)`'s exact argument signature is now proven correct, not assumed. `make check` green at 328 tests (314 -> 328). Known bug #2 ticked `[x]`, user-verified. Split `tests/test_kde_windows.py` into `test_kde_windows.py` (orchestration) + `test_kde_script_templates.py` (pure script-text assertions) purely for the 250-line file cap. |
 ```
 
 ---
@@ -1008,4 +1009,73 @@ Also added QR-code output to `monlet status` (terminal-free use case: the comman
 > **Next up:** Quality setting wiring (1-line change now that `load()`
 > works), or VNC port lockdown, or reconnect state machine — whichever
 > you prefer.
+
+
+## Superseded — Where I am right now (2026-08-10, rotation fix, pre-M6-cleanup)
+
+
+> **M6 — rotation resize `[x]` (2026-08-10). User-verified on a real
+> iPhone: "Verified and everything is working perfectly."**
+> `make check` green at 314 tests (297 → 309 rotation build, → 314
+> diag/logging/fix round). Known bug #1 (orientation doesn't follow
+> the device) is fixed and confirmed working.
+>
+> **Root cause found live, not the one first assumed.** The original
+> guard compared `screen.width`/`screen.height` before/after resize —
+> works on Android, but **iOS Safari keeps `screen.*` constant across
+> rotation** (always physical-portrait), so the guard always read
+> "unchanged" and never fired. Confirmed by process forensics: one
+> `krfb-virtualmonitor` process, never restarted; `/control` socket
+> open ~4 min with zero further traffic after the first report.
+>
+> **Fix:** detection switched to orientation flip
+> (`innerWidth >= innerHeight`), which is the actual cross-platform
+> signal and is immune to the on-screen-keyboard false positive the
+> original `screen.*` comparison was chasing. A ~10% size-change
+> tolerance filters Safari's URL-bar show/hide. The **initial**
+> create-on-connect report also switched from `screen.*` to
+> `innerWidth/innerHeight` — a second, previously-unnoticed bug: an
+> iOS user connecting while already in landscape got a portrait
+> monitor from the very first frame.
+>
+> **Design (D36, still holds):** kscreen-doctor set_mode() does NOT
+> cause krfb-virtualmonitor to update its VNC framebuffer — confirmed
+> by live spike. Rotation goes through destroy()+create() with the
+> new resolution (same create-on-connect sequence), not set_mode().
+>
+> **Also fixed this session:**
+> - `first_light_helpers.py`'s resize handler raised `KeyError` if a
+>   resize raced the initial create (`current_size` still empty) —
+>   now returns a clean `{"ok": false}` instead of crashing.
+> - **A real production hang**, caused by me: an edit meant to modify
+>   the existing `web_module.start()` call instead inserted a
+>   *second* one, which crashed with `OSError 98` at the real config
+>   port (invisible in tests, which all use `web_port=0` and never
+>   collide). Fixed; added a regression test that counts `start()`
+>   calls directly rather than relying on port collisions.
+> - Zero logging existed on the resize path, which is why diagnosing
+>   the above took process forensics instead of a log line. Added
+>   `logging.info`/`.warning` at every step (report received, no-op
+>   vs rebuild, KeyError guard, exceptions) — lands in
+>   `~/.local/state/monlet/monlet.log` via the daemon's existing
+>   `basicConfig`.
+> - **Debug diagnostic kept, gated behind `?debug=true`** in the URL:
+>   a live on-screen readout (`screen.*`, `innerW/H`, `dpr`, both
+>   orientation types) plus `{"diag": true, ...}` messages logged
+>   server-side. Off by default — normal use sees and sends none of
+>   it. Useful for the next platform-specific viewport bug.
+>
+> **Still left in M6, unticked in the checklist below:**
+> - **Reconnect as a first-class path** — state machine unbuilt
+> - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
+> - **VNC port lockdown** (D7) — **blocked 2026-08-10**: no unprivileged
+>   fix exists for krfb's `0.0.0.0` bind, real fix needs M8 polkit work.
+>   See D7 (`Status: Blocked`) for the full finding.
+> - **Quality setting lives in config** (wired but unread) — **wired
+>   this session (2026-08-10)**, see checklist for the verification step
+>   still needed.
+> - **Cursor fix** (noVNC compositing, not cursor-shape encoding)
+>
+> **Next up:** fullscreen/wake-lock JS edits, or reconnect state
+> machine, or cursor fix — whichever you prefer.
 

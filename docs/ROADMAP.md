@@ -25,70 +25,57 @@ If it hasn't been run and checked by a human, it's `[~]`.
 
 ## Where I am right now
 
-> **M6 — rotation resize `[x]` (2026-08-10). User-verified on a real
-> iPhone: "Verified and everything is working perfectly."**
-> `make check` green at 314 tests (297 → 309 rotation build, → 314
-> diag/logging/fix round). Known bug #1 (orientation doesn't follow
-> the device) is fixed and confirmed working.
+> **M6 — Known bug #2 (windows jump back to primary on rotation) `[x]`
+> (2026-08-11). User-verified live: "it works."**
+> `make check` green at 328 tests (314 → 328). Both Known bugs #1 and
+> #2 are now fixed and confirmed working on real hardware.
 >
-> **Root cause found live, not the one first assumed.** The original
-> guard compared `screen.width`/`screen.height` before/after resize —
-> works on Android, but **iOS Safari keeps `screen.*` constant across
-> rotation** (always physical-portrait), so the guard always read
-> "unchanged" and never fired. Confirmed by process forensics: one
-> `krfb-virtualmonitor` process, never restarted; `/control` socket
-> open ~4 min with zero further traffic after the first report.
+> **The fix took two attempts — the first one shipped but silently did
+> nothing, found from real logs, not guesswork.** `KWin::EffectWindow::
+> internalId()` returns a `QUuid`, not a JS string. Capture's
+> `JSON.stringify()` coerced it during logging, so capture looked
+> correct; restore's `IDS.indexOf(w.internalId)` compared a live QUuid
+> object against JS strings and always returned -1 — every window
+> silently skipped, no exception, no log line. `FakeRunner` cannot
+> catch this class of bug: it replays canned Python strings and has no
+> way to represent "prints like a string but isn't one inside KWin's
+> JS engine." That's a real, stated-out-loud gap in what the fake can
+> prove — not a missed test case. Fixed with `String(w.internalId)` on
+> both sides, plus summary logging in both KWin scripts
+> (`matched=/moved=/already=/errors=`) and `logging.info` at both
+> Python entry points, so a repeat silent failure is now structurally
+> impossible. Full writeup in `docs/DECISIONS.md` D38 and its Erratum.
 >
-> **Fix:** detection switched to orientation flip
-> (`innerWidth >= innerHeight`), which is the actual cross-platform
-> signal and is immune to the on-screen-keyboard false positive the
-> original `screen.*` comparison was chasing. A ~10% size-change
-> tolerance filters Safari's URL-bar show/hide. The **initial**
-> create-on-connect report also switched from `screen.*` to
-> `innerWidth/innerHeight` — a second, previously-unnoticed bug: an
-> iOS user connecting while already in landscape got a portrait
-> monitor from the very first frame.
+> **This also settled the one thing the design carried as unverified
+> since the first spike:** `workspace.sendClientToScreen(window,
+> target_output)`'s exact argument signature. User's live log showed
+> `matched=1 moved=1 errors=0` then (second rotation)
+> `matched=1 moved=0 already=1 errors=0` — proven correct, not assumed.
 >
-> **Design (D36, still holds):** kscreen-doctor set_mode() does NOT
-> cause krfb-virtualmonitor to update its VNC framebuffer — confirmed
-> by live spike. Rotation goes through destroy()+create() with the
-> new resolution (same create-on-connect sequence), not set_mode().
->
-> **Also fixed this session:**
-> - `first_light_helpers.py`'s resize handler raised `KeyError` if a
->   resize raced the initial create (`current_size` still empty) —
->   now returns a clean `{"ok": false}` instead of crashing.
-> - **A real production hang**, caused by me: an edit meant to modify
->   the existing `web_module.start()` call instead inserted a
->   *second* one, which crashed with `OSError 98` at the real config
->   port (invisible in tests, which all use `web_port=0` and never
->   collide). Fixed; added a regression test that counts `start()`
->   calls directly rather than relying on port collisions.
-> - Zero logging existed on the resize path, which is why diagnosing
->   the above took process forensics instead of a log line. Added
->   `logging.info`/`.warning` at every step (report received, no-op
->   vs rebuild, KeyError guard, exceptions) — lands in
->   `~/.local/state/monlet/monlet.log` via the daemon's existing
->   `basicConfig`.
-> - **Debug diagnostic kept, gated behind `?debug=true`** in the URL:
->   a live on-screen readout (`screen.*`, `innerW/H`, `dpr`, both
->   orientation types) plus `{"diag": true, ...}` messages logged
->   server-side. Off by default — normal use sees and sends none of
->   it. Useful for the next platform-specific viewport bug.
+> **Also this session:** wired `config.quality` end-to-end
+> (`config.load()` → CLIs → `daemon.serve()` → `first_light.run()` →
+> `assets.client_url()` → `vnc_lite.html`'s `rfb.qualityLevel`) — the
+> field existed since M6 but nothing read it. Stays `[~]`: the URL
+> carries `quality=6` (confirmed in logs) but no one has yet perceived
+> a *changed* value actually change stream quality on a tablet.
+> Recorded D7 (raw VNC port exposure) as **blocked**, not just open —
+> re-checked `krfb-virtualmonitor --help-all` again, no bind-address
+> option exists, and the only remaining lever (an OS firewall rule)
+> needs root/polkit, explicit M8 scope. Corrected the original D7
+> wording ("M6 requirement"), which had assumed a fix was reachable
+> inside M6 without confirming how.
 >
 > **Still left in M6, unticked in the checklist below:**
+> - **Fullscreen on double-tap, screen wake lock** — `[ ]`, not
+>   started. No `requestFullscreen`/`dblclick`/wake-lock code exists
+>   anywhere in the client yet.
 > - **Reconnect as a first-class path** — state machine unbuilt
-> - **Fullscreen on double-tap, screen wake lock** (vendored JS edits)
-> - **VNC port lockdown** (D7) — **blocked 2026-08-10**: no unprivileged
->   fix exists for krfb's `0.0.0.0` bind, real fix needs M8 polkit work.
->   See D7 (`Status: Blocked`) for the full finding.
-> - **Quality setting lives in config** (wired but unread) — **wired
->   this session (2026-08-10)**, see checklist for the verification step
->   still needed.
+> - **VNC port lockdown** (D7) — **blocked**, needs M8 polkit work
+> - **Quality setting** — wired, `[~]` pending your perceptual test
 > - **Cursor fix** (noVNC compositing, not cursor-shape encoding)
 >
-> **Next up:** fullscreen/wake-lock JS edits, or reconnect state
-> machine, or cursor fix — whichever you prefer.
+> **Next up:** fullscreen/wake-lock JS edits (one module, tests-first),
+> or reconnect state machine, or cursor fix — whichever you prefer.
 
 ---
 
@@ -97,7 +84,7 @@ If it hasn't been run and checked by a human, it's `[~]`.
 | # | Bug | Found | Impact |
 |---|---|---|---|
 | 1 | [x] **Rotation creates a portrait monitor that doesn't follow the device.** ~~Connect in portrait → portrait virtual monitor; rotate to landscape → monitor stays portrait, viewport letterboxes.~~ **Fixed 2026-08-10, user-verified on a real iPhone.** Root cause was `screen.width`/`screen.height` staying constant across rotation on iOS Safari — detection switched to orientation flip (`innerWidth`/`innerHeight`), and rotation goes through destroy()+create() (D36) since krfb-virtualmonitor doesn't update its VNC framebuffer on live kscreen-doctor resize. | 2026-08-10 | **Resolved.** See "Where I am right now" above for the full fix writeup. |
-| 2 | [~] **Windows jump back to the main monitor on rotation.** Rotation is destroy()+create() of the virtual monitor (D36); KWin reassigns any window on the destroyed output to the primary and the new output has no memory of them. | 2026-08-10 | Every rotation forces the user to manually re-drag windows back. **First fix attempt (2026-08-11) shipped but did NOT work** — user's live test still showed windows snapping back. Root cause found from real logs (see D38 erratum): `window.internalId` is a Qt `QUuid`, not a JS string; `IDS.indexOf(w.internalId)` silently matched nothing, so `restore_placement` ran to completion doing nothing, with zero log output. **Fixed 2026-08-11 (second pass):** `String(w.internalId)` coercion on both capture and restore sides, plus summary logging in both KWin scripts and `logging.info` on both Python entry points, so a repeat silent failure is now structurally impossible — either it works or `journalctl --user` names the exact error. `make check` green at 328 tests. **Still not user-verified** — the one thing the fix cannot prove without a real device is `workspace.sendClientToScreen`'s exact argument signature; if that's also wrong, the next test will fail loudly this time instead of silently. |
+| 2 | [x] **Windows jump back to the main monitor on rotation.** Rotation is destroy()+create() of the virtual monitor (D36); KWin reassigns any window on the destroyed output to the primary and the new output has no memory of them. | 2026-08-10 | **Fixed and user-verified 2026-08-11.** First attempt shipped but silently did nothing — `window.internalId` is a Qt `QUuid`, not a JS string, so `IDS.indexOf(w.internalId)` never matched and `restore_placement` ran to completion doing nothing, with zero log output (found from real `journalctl`/`monlet.log` evidence, see D38 erratum). Fixed with `String(w.internalId)` coercion on both capture and restore sides, plus summary logging in both KWin scripts and `logging.info` at both Python entry points. **User re-tested live and confirmed working:** `journalctl --user` showed `monlet-restore: summary matched=1 moved=1 already=0 errors=0`, then a second rotation correctly no-op'd (`already=1`). This also proved `workspace.sendClientToScreen`'s argument signature correct — the one thing the design had carried as unverified since the first spike. `make check` green at 328 tests. |
 
 ---
 

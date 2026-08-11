@@ -1385,9 +1385,8 @@ teardown was also exercised once and worked without incident.
 
 ## D38 — Bug #2 fix: restore window placement around rotation's destroy+create
 
-- **Date:** 2026-08-11 · **Status:** Settled, **implemented, still
-  broken on first live test — QUuid erratum below fixes it, not yet
-  user-reverified**
+- **Date:** 2026-08-11 · **Status:** Settled, implemented, **fixed
+  (QUuid erratum below) and user-verified live on a real rotation.**
 - **Bug:** on rotation, `make_resize_handler()`
   (`src/monlet/first_light_helpers.py:159-169`) calls
   `backend.destroy()` then `backend.create()`. KWin reassigns any window
@@ -1585,11 +1584,19 @@ so the next session can see both what was believed and what broke.
   `kde_script_templates.py` / `tests/test_kde_script_templates.py`
   purely to stay under the 250-line cap once summary logging was
   added — same file-cap reasoning as `kde_windows.py`'s original split.
-- **What is STILL not verified:** `workspace.sendClientToScreen`'s
-  exact argument signature. The comparison fix means execution now
-  actually reaches the `sendClientToScreen` call (before, it never
-  did) — so if the signature is also wrong, the next live test will
-  fail loudly this time: a `monlet-restore: per-window error: ...`
-  line in `journalctl --user` naming the exact JS exception, rather
-  than silence. Bug #2 stays `[~]` until the user confirms windows
-  stay on the virtual monitor through a real rotation.
+- **User re-verified live, 2026-08-11, same day.** `journalctl --user`
+  showed two rotations:
+  `monlet-restore: summary matched=1 moved=1 already=0 errors=0`
+  followed by
+  `monlet-restore: summary matched=1 moved=0 already=1 errors=0`.
+  This confirms three things at once: the QUuid fix works (the window
+  was matched and moved), the no-op guard works (the second rotation
+  correctly skipped a window already on the target output, rather than
+  calling `sendClientToScreen` redundantly), and — the one thing this
+  whole decision carried as an open assumption from the very first
+  spike — **`workspace.sendClientToScreen(window, target_output)` is
+  now PROVEN to be the correct call shape**, not merely conventional.
+  `moved=1, errors=0` is direct evidence the call succeeded: had the
+  signature been wrong, the per-window `try/catch` would have logged
+  `monlet-restore: per-window error: ...` instead. Bug #2 is `[x]` in
+  ROADMAP.md, user-verified, not just implemented.
