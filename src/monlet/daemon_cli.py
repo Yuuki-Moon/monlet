@@ -92,6 +92,7 @@ async def _async_main() -> int:
             CHANGEME_password=CHANGEME_password,
             remember_device=cfg.remember_device,
             connect_timeout=cfg.connect_timeout,
+            quality=cfg.quality,
         )
     finally:
         logging.info("monletd stopped")

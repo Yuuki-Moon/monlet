@@ -300,6 +300,15 @@
         rfb.viewOnly = readQueryVariable('view_only', false);
         rfb.scaleViewport = readQueryVariable('scale', false);
 
+        // monlet: stream quality (config.quality, 0-9). assets.client_url
+        // adds this to the query string only when set; absent means fall
+        // back to noVNC's own default (6 -- core/rfb.js:308), which matches
+        // config.py's default, so the omit path and the explicit "6"
+        // path produce identical wire behaviour. parseInt is needed
+        // because readQueryVariable returns a string from the URL and
+        // rfb.qualityLevel expects an integer (it asserts the type).
+        rfb.qualityLevel = parseInt(readQueryVariable('quality', 6), 10);
+
         // --- monlet rotation detection ---
         // iOS Safari keeps screen.* constant across rotation, so the prior
         // screen.*-based guard never fired. Detection now uses orientation

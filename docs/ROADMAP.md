@@ -82,11 +82,13 @@ If it hasn't been run and checked by a human, it's `[~]`.
 > - **VNC port lockdown** (D7) — **blocked 2026-08-10**: no unprivileged
 >   fix exists for krfb's `0.0.0.0` bind, real fix needs M8 polkit work.
 >   See D7 (`Status: Blocked`) for the full finding.
-> - **Quality setting lives in config** (wired but unread)
+> - **Quality setting lives in config** (wired but unread) — **wired
+>   this session (2026-08-10)**, see checklist for the verification step
+>   still needed.
 > - **Cursor fix** (noVNC compositing, not cursor-shape encoding)
 >
-> **Next up:** quality-setting wiring, or fullscreen/wake-lock JS edits,
-> or reconnect state machine — whichever you prefer.
+> **Next up:** fullscreen/wake-lock JS edits, or reconnect state
+> machine, or cursor fix — whichever you prefer.
 
 ---
 
@@ -351,7 +353,20 @@ Only tick these boxes after *you* have seen each result.
       instead (verified possible in M1). Test on a real touch device.
 - [ ] **If Path B:** software-encode fallback when VAAPI is absent, with a
       logged warning — mandatory for VM support, never a cryptic failure
-- [ ] Quality setting lives in config, not hardcoded inline
+- [~] **Quality setting lives in config, not hardcoded inline** — wired
+      2026-08-10. `config.quality` (0-9) flows:
+      `config.load()` → `daemon_cli.py`/`first_light_cli.py` →
+      `daemon.serve(quality=...)` → `first_light.run(quality=...)` →
+      `assets.client_url(quality=...)` (added to the URL query string) →
+      `vnc_lite.html` reads `readQueryVariable('quality', 6)` and sets
+      `rfb.qualityLevel`. Default 6 on both ends matches, so omitting
+      is safe. Tests: `tests/test_capture_assets.py` (URL contains
+      `quality=N`, omits when not set) and `tests/test_quality_wiring.py`
+      (full `first_light.run` → `on_ready` URL holds quality). `make
+      check` green at 317 tests. **Not yet user-verified against a real
+      tablet**: changing `~/.config/monlet/config.toml` to
+      `quality = 3` (or 8) and re-running `monlet on` should produce a
+      visibly lower- (or higher-) quality stream on the tablet.
 
 **Done when:** you scan the QR on your tablet, the virtual monitor appears at
 your tablet's exact aspect ratio, you drag a window onto it, and double-tap to

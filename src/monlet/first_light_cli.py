@@ -59,6 +59,7 @@ async def _async_main() -> None:
         stop_event=stop_event,
         remember_device=cfg.remember_device,
         connect_timeout=cfg.connect_timeout,
+        quality=cfg.quality,
     )
 
 

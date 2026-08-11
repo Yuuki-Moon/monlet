@@ -32,7 +32,13 @@ def novnc_dir() -> Path:
 
 
 def client_url(
-    *, host: str, web_port: int, bridge_port: int, password: str, pin: str
+    *,
+    host: str,
+    web_port: int,
+    bridge_port: int,
+    password: str,
+    pin: str,
+    quality: int | None = None,
 ) -> str:
     """The URL a tablet opens to view the virtual monitor.
 
@@ -50,14 +56,28 @@ def client_url(
     -- "the QR-encoded URL includes the PIN as a token, so scanning skips
     typing it." A manually-typed URL has no pin here and hits the entry
     page instead, which is the intended fallback.
+    quality: config.quality (0-9), matches noVNC's rfb.qualityLevel
+    (core/rfb.js:384). When None (default), the parameter is omitted and
+    vnc_lite.html falls back to its own literal default of 6 -- which
+    matches config.py's default, so omitting is observably the same as
+    passing 6. Default is None rather than 6 because every existing
+    caller before this milestone is unaware of the parameter, and changing
+    the URL shape of every existing call site just to add a redundant
+    `quality=6` is churn with no effect. Production callers (daemon_cli,
+    first_light_cli) always pass an int, so the omit path is exercised
+    only by tests -- which is exactly what it documents.
     """
-    query = urlencode(
-        {
-            "port": bridge_port,
-            "password": password,
-            "pin": pin,
-            "view_only": "true",  # see module docstring -- never "false"
-            "scale": "true",  # fit the stream to the tablet's viewport
-        }
-    )
+    query_dict = {
+        "port": bridge_port,
+        "password": password,
+        "pin": pin,
+        "view_only": "true",  # see module docstring -- never "false"
+        "scale": "true",  # fit the stream to the tablet's viewport
+    }
+    if quality is not None:
+        # Kept as a string here so urlencode treats it like the other
+        # values -- it has no special meaning to urlencode but makes the
+        # type match the other entries (str, not int) for consistency.
+        query_dict["quality"] = str(quality)
+    query = urlencode(query_dict)
     return f"http://{host}:{web_port}/vnc_lite.html?{query}"

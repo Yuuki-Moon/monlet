@@ -56,6 +56,7 @@ async def run(
     remember_device: bool,
     connect_timeout: int = 300,
     on_ready=None,
+    quality: int | None = None,
     _on_server_ready=None,
 ) -> None:
     """Run First Light until stop_event is set, or until no client connects.
@@ -170,6 +171,7 @@ async def run(
         bridge_port=bridge_port,
         password=CHANGEME_password,
         pin=pin,
+        quality=quality,
     )
     announce(
         url=url,

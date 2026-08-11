@@ -79,6 +79,7 @@ async def serve(
     CHANGEME_password: str,
     remember_device: bool,
     connect_timeout: int = 300,
+    quality: int | None = None,
 ) -> None:
     """Run until an `off` command arrives, then tear down and return.
 
@@ -109,6 +110,7 @@ async def serve(
                 remember_device=remember_device,
                 connect_timeout=connect_timeout,
                 on_ready=on_ready,
+                quality=quality,
             )
         except first_light.FirstLightError as exc:
             state.error = str(exc)
