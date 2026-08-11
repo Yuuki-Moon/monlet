@@ -15,11 +15,9 @@ build_* helpers.
 
 from __future__ import annotations
 
-import json
-
 from monlet.display import kde_windows
-from monlet.runner import FakeRunner
 from monlet.result import Result
+from monlet.runner import FakeRunner
 
 
 class TestBuildCaptureScript:
@@ -54,31 +52,30 @@ class TestBuildCaptureScript:
 
 class TestCapturePlacement:
     def test_issues_loadscript_run_unloadscript_journalctl_in_order(self, monkeypatch):
-        # Redirect the temp script inside tmp_path so we can also read it back
-        # to assert the body our wrapper actually wrote.
         captured_paths: list = []
-        monkeypatch.setattr(
-            kde_windows, "_mktemp_script", _mktemp_to(captured_paths)
-        )
+        monkeypatch.setattr(kde_windows, "_mktemp_script", _mktemp_to(captured_paths))
+        # Make the random production tag deterministic so the fake journal
+        # below can carry tagged lines we'll actually parse back.
+        monkeypatch.setattr("secrets.token_hex", lambda n: "deadbeef")
 
         fake = FakeRunner()
         fake.results = [
-            Result(command=[], returncode=0, stdout="19\n", stderr=""),  # loadScript
-            Result(command=[], returncode=0, stdout="", stderr=""),  # Script.run
-            Result(command=[], returncode=0, stdout="true\n", stderr=""),  # unloadScript
+            Result(command=[], returncode=0, stdout="19\n", stderr=""),
+            Result(command=[], returncode=0, stdout="", stderr=""),
+            Result(command=[], returncode=0, stdout="true\n", stderr=""),
             Result(
                 command=[],
                 returncode=0,
                 stdout=(
                     "ago 11 00:44:30 host kwin_wayland[1013]: "
-                    '{"tag":"cap-deadbeef","internalId":"{abc}"}\n'
+                    '{"tag":"monlet-cap-deadbeef","internalId":"{abc}"}\n'
                     "ago 11 00:44:30 host kwin_wayland[1013]: "
-                    '{"tag":"cap-deadbeef","internalId":"{def}"}\n'
+                    '{"tag":"monlet-cap-deadbeef","internalId":"{def}"}\n'
                     "ago 11 00:44:29 host kwin_wayland[1013]: "
                     "unrelated line from an earlier script\n"
                 ),
                 stderr="",
-            ),  # journalctl
+            ),
         ]
 
         ids = kde_windows.capture_placement(fake, output_name="Virtual-monlet")
@@ -88,37 +85,43 @@ class TestCapturePlacement:
         assert len(fake.calls) == 4
         # loadScript with a .js path we generated.
         assert fake.calls[0][:4] == [
-            "qdbus6", "org.kde.KWin", "/Scripting",
+            "qdbus6",
+            "org.kde.KWin",
+            "/Scripting",
             "org.kde.kwin.Scripting.loadScript",
         ]
         assert fake.calls[0][4].endswith(".js")
         # Run via /Scripting/Script<id>.
         assert fake.calls[1] == [
-            "qdbus6", "org.kde.KWin", "/Scripting/Script19",
+            "qdbus6",
+            "org.kde.KWin",
+            "/Scripting/Script19",
             "org.kde.kwin.Script.run",
         ]
         # Unload by the same path.
         assert fake.calls[2][:4] == [
-            "qdbus6", "org.kde.KWin", "/Scripting",
+            "qdbus6",
+            "org.kde.KWin",
+            "/Scripting",
             "org.kde.kwin.Scripting.unloadScript",
         ]
         assert fake.calls[2][4] == fake.calls[0][4]
         # Journal fetch.
         assert fake.calls[3] == ["journalctl", "--user", "-b", "--no-pager"]
-        # The script written to disk matches build_capture_script().
+        # The script written to disk matches build_capture_script() with
+        # the real production-generated tag (captured at write time — the
+        # temp file is unlinked by the time we get here).
         expected = kde_windows.build_capture_script(
             output_name="Virtual-monlet",
             tag=captured_paths[0]["tag"],
         )
-        assert captured_paths[0]["path"].read_text() == expected
+        assert captured_paths[0]["text"] == expected
 
     def test_returns_empty_when_loadscript_fails(self, monkeypatch):
         # qdbus missing or KWin not running: capture must not crash rotation.
         # The contract is "log a warning and degrade to []" so the rotation
         # later still proceeds (with windows left on primary, but no hang).
-        monkeypatch.setattr(
-            kde_windows, "_mktemp_script", _mktemp_to([])
-        )
+        monkeypatch.setattr(kde_windows, "_mktemp_script", _mktemp_to([]))
         fake = FakeRunner()
         fake.results = [
             Result(  # loadScript fails
@@ -134,17 +137,13 @@ class TestCapturePlacement:
 
     def test_returns_empty_when_journalctl_fails(self, monkeypatch):
         # Loaded fine, ran fine, journal unreadable: degrade to [].
-        monkeypatch.setattr(
-            kde_windows, "_mktemp_script", _mktemp_to([])
-        )
+        monkeypatch.setattr(kde_windows, "_mktemp_script", _mktemp_to([]))
         fake = FakeRunner()
         fake.results = [
             Result(command=[], returncode=0, stdout="7\n", stderr=""),
             Result(command=[], returncode=0, stdout="", stderr=""),
             Result(command=[], returncode=0, stdout="true\n", stderr=""),
-            Result(
-                command=[], returncode=1, stdout="", stderr="no journal"
-            ),
+            Result(command=[], returncode=1, stdout="", stderr="no journal"),
         ]
 
         ids = kde_windows.capture_placement(fake, output_name="Virtual-monlet")
@@ -155,9 +154,7 @@ class TestCapturePlacement:
 class TestRestorePlacement:
     def test_issues_loadscript_run_unloadscript_in_order(self, monkeypatch):
         captured_paths: list = []
-        monkeypatch.setattr(
-            kde_windows, "_mktemp_script", _mktemp_to(captured_paths)
-        )
+        monkeypatch.setattr(kde_windows, "_mktemp_script", _mktemp_to(captured_paths))
 
         fake = FakeRunner()
         fake.results = [
@@ -178,7 +175,9 @@ class TestRestorePlacement:
         # does NOT read the journal back — it only writes into KWin.
         assert len(fake.calls) == 3
         assert fake.calls[1] == [
-            "qdbus6", "org.kde.KWin", "/Scripting/Script23",
+            "qdbus6",
+            "org.kde.KWin",
+            "/Scripting/Script23",
             "org.kde.kwin.Script.run",
         ]
         assert fake.calls[2][4] == fake.calls[0][4]
@@ -204,9 +203,7 @@ class TestRestorePlacement:
         assert "output.name ===" in body or "output.name==" in body
 
     def test_continues_when_qdbus_loadscript_fails(self, monkeypatch):
-        monkeypatch.setattr(
-            kde_windows, "_mktemp_script", _mktemp_to([])
-        )
+        monkeypatch.setattr(kde_windows, "_mktemp_script", _mktemp_to([]))
         fake = FakeRunner()
         fake.results = [
             Result(command=[], returncode=1, stdout="", stderr="no kwin"),
@@ -224,13 +221,13 @@ class TestRestorePlacement:
 
 def _mktemp_to(captured: list):
     """Returns a fake _mktemp_script that writes the script to a tmp_path
-    file, records the (path, tag) pair in `captured` for the test to read
-    back, and returns the path.
+    file, records the (path, tag, text) triple in `captured` for the
+    test to assert on, and returns the path.
 
-    The implementation under test generates the tag itself via
-    secrets.token_hex, so the test reads `captured_paths[0]["tag"]` rather
-    than asserting on a fixed tag — see test_issues_loadscript_run_unloadscript_journalctl_in_order
-    for why.
+    The text is captured at write time rather than re-read from the path
+    later, because the production code's `_load_run_unload` unlinks the
+    file in a finally block once the qdbus calls are done — by the time
+    the test gets control back, the real file is gone.
     """
     from pathlib import Path
 
@@ -242,7 +239,7 @@ def _mktemp_to(captured: list):
 
         os.write(fd, text.encode("utf-8"))
         os.close(fd)
-        captured.append({"path": Path(p), "tag": tag})
+        captured.append({"path": Path(p), "tag": tag, "text": text})
         return Path(p)
 
     return fake

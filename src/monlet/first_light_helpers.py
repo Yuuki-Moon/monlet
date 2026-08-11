@@ -10,6 +10,8 @@ import secrets
 import socket
 from collections.abc import Callable
 
+from .display import kde_windows
+
 
 def lan_ip() -> str:
     """This machine's LAN-facing IP address, for the URL a tablet opens.
@@ -156,9 +158,25 @@ def make_resize_handler(
             cur_h,
         )
 
+        # Bug #2 fix (D38): capture which windows are on the virtual
+        # monitor BEFORE destroy() removes it — KWin reassigns every
+        # window on the destroyed output to the primary, and once moved
+        # they can no longer be distinguished from "windows the user
+        # wanted on the primary" by output alone. internalId is stable
+        # across the gap (spike v2), so it is what we record.
+        output_name = backend.get_output_name()
+        internal_ids = kde_windows.capture_placement(runner, output_name)
+
         bridge_module.stop(bridge_ref[0])
         backend.destroy()
         backend.create(target_w, target_h)
+        # Restore moved windows back to the new output. backend.create()
+        # only returns after kde_outputs.confirm_started()'s poll — i.e.
+        # the new output exists by this point, so sendClientToScreen can
+        # safely target it. Best-effort: failure is logged inside
+        # kde_windows and rotation completes regardless.
+        kde_windows.restore_placement(runner, output_name, internal_ids)
+
         bridge_ref.clear()
         bridge_ref.append(
             bridge_module.start(

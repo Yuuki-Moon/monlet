@@ -17,7 +17,7 @@ from monlet.first_light_helpers import make_resize_handler
 class TestMakeResizeHandler:
     def test_no_op_when_resolution_is_unchanged(self, monkeypatch):
         monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
-        fake = runner_that_finds_the_output(extra=12)
+        fake = runner_that_finds_the_output(extra=20)
         fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
         backend = backend_with(fake)
         backend.create(1080, 1920)
@@ -40,7 +40,7 @@ class TestMakeResizeHandler:
 
     def test_destroys_and_recreates_when_resolution_changes(self, monkeypatch):
         monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
-        fake = runner_that_finds_the_output(extra=12)
+        fake = runner_that_finds_the_output(extra=20)
         fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
         backend = backend_with(fake)
         backend.create(1080, 1920)
@@ -65,7 +65,7 @@ class TestMakeResizeHandler:
 
     def test_updates_current_size_after_resize(self, monkeypatch):
         monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
-        fake = runner_that_finds_the_output(extra=12)
+        fake = runner_that_finds_the_output(extra=20)
         fake.installed = {"krfb-virtualmonitor", "kscreen-doctor"}
         backend = backend_with(fake)
         backend.create(1920, 1080)
@@ -110,9 +110,7 @@ class TestMakeResizeHandler:
 
         assert monlet.first_light_helpers.make_resize_handler is make_resize_handler
 
-    def test_capture_runs_before_destroy_restore_runs_after_create(
-        self, monkeypatch
-    ):
+    def test_capture_runs_before_destroy_restore_runs_after_create(self, monkeypatch):
         """Bug #2 fix (D38): on rotation, capture the windows that are on
         the virtual monitor BEFORE backend.destroy() — otherwise KWin has
         already moved them to the primary by the time we look — and
@@ -122,7 +120,6 @@ class TestMakeResizeHandler:
         This test injects a fake `kde_windows` module into first_light_helpers
         and asserts the ordering via the timeline each fake records.
         """
-        import monlet.display.kde_windows as fake_kw
         import monlet.first_light_helpers as helpers_mod
 
         # Record capture/restore/destroy/create in one shared timeline so
@@ -146,6 +143,14 @@ class TestMakeResizeHandler:
         )
 
         class _RecordingBackend(_BackendStub):
+            # Start with _output_name already set: the resize handler runs
+            # AFTER the initial create-on-connect, so get_output_name()
+            # must return "Virtual-monlet" when capture_placement reads it
+            # PRE-destroy. _BackendStub only sets it inside create(), so we
+            # simulate the "past-initial-create" state here.
+            def __init__(self):
+                self._output_name = "Virtual-monlet"
+
             def destroy(self):
                 events.append(("destroy",))
                 super().destroy()
