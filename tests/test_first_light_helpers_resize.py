@@ -110,6 +110,73 @@ class TestMakeResizeHandler:
 
         assert monlet.first_light_helpers.make_resize_handler is make_resize_handler
 
+    def test_capture_runs_before_destroy_restore_runs_after_create(
+        self, monkeypatch
+    ):
+        """Bug #2 fix (D38): on rotation, capture the windows that are on
+        the virtual monitor BEFORE backend.destroy() — otherwise KWin has
+        already moved them to the primary by the time we look — and
+        restore them AFTER backend.create() returns — the new output must
+        exist before sendClientToScreen can target it.
+
+        This test injects a fake `kde_windows` module into first_light_helpers
+        and asserts the ordering via the timeline each fake records.
+        """
+        import monlet.display.kde_windows as fake_kw
+        import monlet.first_light_helpers as helpers_mod
+
+        # Record capture/restore/destroy/create in one shared timeline so
+        # their relative order is provable, not just pairwise.
+        events: list = []
+
+        class _FakeKdeWindows:
+            def capture_placement(self, runner, output_name):
+                events.append(("capture", output_name))
+                return ["{abc}"]
+
+            def restore_placement(self, runner, output_name, internal_ids):
+                events.append(("restore", output_name, internal_ids))
+
+        # Make first_light_helpers' `from .display import kde_windows` import
+        # get the fake by patching the attribute on the already-imported
+        # module. The resize handler does that import lazily inside the
+        # function body, same pattern as the existing `from . import sizing`.
+        monkeypatch.setattr(
+            helpers_mod, "kde_windows", _FakeKdeWindows(), raising=False
+        )
+
+        class _RecordingBackend(_BackendStub):
+            def destroy(self):
+                events.append(("destroy",))
+                super().destroy()
+                return True
+
+            def create(self, w, h):
+                events.append(("create", w, h))
+                return super().create(w, h)
+
+        bm = _FakeBridge()
+        backend = _RecordingBackend()
+        cb = make_resize_handler(
+            backend=backend,
+            bridge_module=bm,
+            runner=_FakeRunnerStub(),
+            bridge_port=6080,
+            vnc_port=5905,
+            current_size={"width": 1920, "height": 1080},
+            bridge_ref=[bm.start()],
+        )
+
+        cb(1080, 1920, 2.0)  # force a rebuild (was 1920x1080, now 1080x1920)
+
+        events_seq = [e[0] for e in events]
+        # Strict required order: capture first, then destroy, then create,
+        # then restore. Bridge.stop/start are not in this timeline — they
+        # belong to a different module we don't control from here.
+        assert events_seq == ["capture", "destroy", "create", "restore"]
+        # Restore got the internalIds capture returned, not a stale copy.
+        assert events[-1] == ("restore", "Virtual-monlet", ["{abc}"])
+
     def test_race_resize_before_initial_create_returns_error_not_crash(self):
         # Discovered while investigating the iOS rotation failure: bracket
         # access to current_size["width"] on a still-empty dict raised

@@ -1382,3 +1382,129 @@ teardown was also exercised once and worked without incident.
   D36's destroy+create decision, the mutable `bridge_handle`/
   `current_size` containers, and the page-reload-over-noVNC-reconnect
   choice all held up unmodified once the client actually reached them.
+
+## D38 — Bug #2 fix: restore window placement around rotation's destroy+create
+
+- **Date:** 2026-08-11 · **Status:** Settled, **spike-verified on the real
+  KWin 6.7.3 session, fix not yet built**
+- **Bug:** on rotation, `make_resize_handler()`
+  (`src/monlet/first_light_helpers.py:159-169`) calls
+  `backend.destroy()` then `backend.create()`. KWin reassigns any window
+  on the destroyed output to the primary; `create()` registers a new
+  output with a new UUID; nothing restores placement, so the user has to
+  drag windows back by hand (ROADMAP Known bug #2).
+- **D36 stays unmodified.** `krfb-virtualmonitor`'s VNC framebuffer is
+  still locked at its startup `--resolution`, so `set_mode()` is still
+  not viable for rotation (re-confirmed by re-reading D36). The fix lives
+  *around* the destroy+create pair, not by replacing it.
+- **Spike result, two read-only KWin scripts loaded via D-Bus
+  `org.kde.KWin /Scripting` then unloaded (no window moved, no monitor
+  mutated, only `console.info` read back from `journalctl --user`):**
+  - `workspace.sendClientToScreen` exists and is a native function
+    (`typeof === "function"`, `.toString() === "function() { [native
+    code] }"`). The exact arg signature was not exercised by the spike
+    (that would have moved a real window, beyond the agreed read-only
+    scope); the conventional call shape
+    `workspace.sendClientToScreen(window, target_output)` is what the
+    implementation will use, and the fix's first live run against a
+    real virtual monitor is the verification step for that assumption.
+  - `workspace.screenOrder` is an array of output objects, each with
+    `.name`. `window.output` is the same kind of object with `.name`.
+    Both `.name` properties match kscreen-doctor's output name (e.g.
+    `"HDMI-A-1"` here; `"Virtual-monlet"` for a monlet monitor). So
+    `backend.get_output_name()` is the join key across the Python and
+    KWin-script sides.
+  - `window.internalId` is a **stable UUID string** (e.g.
+    `"{f33396bc-f303-4c9a-ae21-e994c4c893d9}"`). It uniquely identifies
+    a window for its whole lifetime, surviving the output destroy+create
+    gap (the window is not destroyed, only reassigned). This is the
+    record-and-re-find key for capture/restore.
+  - `window.moveableAcrossScreens === true` filters out plasmashell
+    panels and desktop (`false` for those, `true` for normal app
+    windows). `window.normalWindow === true` is also available as a
+    secondary filter; we use both, since either could plausibly change
+    semantics in a future KWin. Plasmashell and desktop windows must
+    never be moved by monlet — only windows the user explicitly dragged
+    onto the virtual monitor.
+- **Decision — one-shot KWin scripts, two per rotation:**
+  1. `capture_placement(runner, output_name)` writes a temp `.js`, runs
+     it via `loadScript` + `Script.run()` + `unloadScript`. The script
+     filters `workspace.windowList()` for
+     `w.moveableAcrossScreens && w.normalWindow && w.output &&
+     w.output.name === output_name`, logs each `internalId` tagged
+     `monlet-spike:`-style, returns the list parsed from
+     `journalctl --user --since "<timestamp>"`. Synchronous: KWin
+     executes the script's body before `run()` returns.
+  2. After `backend.create()` finishes and `kde_outputs` confirms the
+     new output is registered, `restore_placement(runner, output_name,
+     internal_ids)` writes a second `.js`, runs it, unloads. The script
+     finds the target output in `workspace.screenOrder` by
+     `.name === output_name`, iterates `workspace.windowList()` filtering
+     by `internalId` membership, and calls
+     `workspace.sendClientToScreen(w, target_output)` for each. Errors
+     per-window logged-and-continued so one rotten window can't abort
+     the rest.
+- **Why one-shot scripts, not a long-lived one:** a persistent script
+  would be a piece of monlet living inside KWin's own process, with new
+  failure modes (KWin crashes, the script lingers, `--recover` has to
+  know to unload it, etc.). One-shot scripts only exist while a rotation
+  is in progress; nothing persists after monlet exits, and `--recover`
+  doesn't need a new cleanup path. The cost is two D-Bus round-trips per
+  rotation, which is negligible against the ~1s poll for the new output
+  to appear. The working agreement ("boring, obvious code") rules out a
+  persistent listener here.
+- **Why the failure mode is `warn and continue`, not `abort`:** a
+  rotation that works but leaves windows on the primary monitor is
+  annoying (the current bug); a rotation that fails entirely because the
+  restore step threw would be *worse*. `restore_placement` failures log
+  via `logging.warning` and let the resize succeed. Same for
+  `capture_placement`: if it can't read KWin for any reason, the
+  rotation proceeds without restore (`internal_ids == []`).
+- **Module place and leak-test boundary:** the new file lives at
+  `src/monlet/display/kde_windows.py` (named after the existing
+  `kde_outputs.py` convention, NOT `kwin_windows.py` — `kwin` is in
+  `KDE_STRINGS` so importing `kwin_windows` from outside `display/`
+  would trip `tests/test_leak.py` even though the file itself lives in
+  the exempt seam). `qdbus6` and `kwin` strings stay inside `display/`
+  where the leak test exempts them. All real external commands
+  (`qdbus6 ...`, `journalctl`, `mktemp`/temp-file writes) go through
+  `runner.py` per project rule; `FakeRunner` substitutes in tests.
+- **What the spike DID NOT verify, and how the implementation handles
+  that honestly:**
+  - The exact arg signature of `workspace.sendClientToScreen`. The fix
+    uses the conventional `(window, output)` shape; if the live test
+    shows it expects `(window, screenIndex)` or
+    `(window, outputName)`, the fix is a one-line change at the call
+    site. We do NOT design around the unverified signature beyond that.
+  - Whether `sendClientToScreen` is a no-op when the window is already
+    on the target output. The implementation only calls it for windows
+    whose `output.name !== output_name` (detected via re-read in the
+    restore script), so a no-op-behavior dependency never arises.
+- **Tests (to be written first, shown failing, committed):**
+  `tests/test_kde_windows.py` against `FakeRunner`:
+  1. `capture_placement` issues exactly
+     `["qdbus6", "org.kde.KWin", "/Scripting", "...loadScript", <path>]`,
+     `["qdbus6", ..., "...Script.run"]`, `"...unloadScript"`, plus reads
+     the journal back. Returns a list parsed from the journal's
+     `monlet-restore:` lines.
+  2. `restore_placement` issues the same loadScript/run/unload trio, and
+     the .js it writes contains the right `internalId`s and the right
+     target `output_name`.
+  3. `make_resize_handler`'s resize path now *calls* capture before
+     `backend.destroy()` and *calls* restore after the output poll
+     succeeds — tested via a fake `kwin_windows` module injected into
+     `first_light_helpers` (same monkeypatch shape
+     `test_first_light_run.py::test_web_server_is_started_exactly_once`
+     already uses).
+  4. If `capture_placement` raises, the resize still proceeds
+     (warn-and-continue); if `restore_placement` raises, same.
+- **Verification step (yours, not mine):** after the implementation
+  is in, start `monlet on`, drag a window onto the virtual monitor,
+  rotate the tablet. Before the fix the window snaps back to the
+  primary; after the fix it should stay on the virtual monitor through
+  the rotation. Bug #2 stays `[~]` until you see that.
+- **Source:** two read-only spikes against the live KWin 6.7.3 session
+  (this session, 2026-08-11), plus RESEARCH.md's existing KWin
+  teardown note (`KWin tears the virtual output down on its own within
+  ~1 second` — the window-reassign side of that same mechanism is what
+  causes bug #2 in the first place).
