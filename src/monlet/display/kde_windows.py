@@ -69,6 +69,7 @@ def capture_placement(runner: Runner, output_name: str) -> list[str]:
     """
     tag = "monlet-cap-" + secrets.token_hex(4)
     script = build_capture_script(output_name=output_name, tag=tag)
+    logging.info("kde_windows capture: starting for output %s", output_name)
 
     def warn(msg: str) -> None:
         logging.warning("kde_windows capture: %s", msg)
@@ -81,7 +82,9 @@ def capture_placement(runner: Runner, output_name: str) -> list[str]:
         warn(f"journalctl failed: {result.stderr.strip()}")
         return []
 
-    return parse_internal_ids(result.stdout, tag)
+    ids = parse_internal_ids(result.stdout, tag)
+    logging.info("kde_windows capture: %d window(s) on %s", len(ids), output_name)
+    return ids
 
 
 def restore_placement(
@@ -93,6 +96,11 @@ def restore_placement(
     signal here, and a return value would invite accidentally gating
     rotation on a restore that's purely cosmetic.
     """
+    logging.info(
+        "kde_windows restore: starting, %d window(s) -> %s",
+        len(internal_ids),
+        output_name,
+    )
     if not internal_ids:
         # No windows to restore — skip the qdbus round-trip entirely.
         return

@@ -1385,8 +1385,9 @@ teardown was also exercised once and worked without incident.
 
 ## D38 — Bug #2 fix: restore window placement around rotation's destroy+create
 
-- **Date:** 2026-08-11 · **Status:** Settled, **spike-verified on the real
-  KWin 6.7.3 session, fix not yet built**
+- **Date:** 2026-08-11 · **Status:** Settled, **implemented, still
+  broken on first live test — QUuid erratum below fixes it, not yet
+  user-reverified**
 - **Bug:** on rotation, `make_resize_handler()`
   (`src/monlet/first_light_helpers.py:159-169`) calls
   `backend.destroy()` then `backend.create()`. KWin reassigns any window
@@ -1414,11 +1415,13 @@ teardown was also exercised once and worked without incident.
     `"HDMI-A-1"` here; `"Virtual-monlet"` for a monlet monitor). So
     `backend.get_output_name()` is the join key across the Python and
     KWin-script sides.
-  - `window.internalId` is a **stable UUID string** (e.g.
-    `"{f33396bc-f303-4c9a-ae21-e994c4c893d9}"`). It uniquely identifies
-    a window for its whole lifetime, surviving the output destroy+create
-    gap (the window is not destroyed, only reassigned). This is the
-    record-and-re-find key for capture/restore.
+  - `window.internalId` **is a stable identifier surviving the
+    destroy+create gap, but is NOT a JS string — see the QUuid erratum
+    below, found live 2026-08-11.** The spike's `JSON.stringify()`
+    output looked like `"{f33396bc-f303-4c9a-ae21-e994c4c893d9}"`, which
+    is why this decision originally (wrongly) called it "a stable UUID
+    string". It is the record-and-re-find key for capture/restore either
+    way — the erratum only changes how it must be compared.
   - `window.moveableAcrossScreens === true` filters out plasmashell
     panels and desktop (`false` for those, `true` for normal app
     windows). `window.normalWindow === true` is also available as a
@@ -1480,24 +1483,29 @@ teardown was also exercised once and worked without incident.
     on the target output. The implementation only calls it for windows
     whose `output.name !== output_name` (detected via re-read in the
     restore script), so a no-op-behavior dependency never arises.
-- **Tests (to be written first, shown failing, committed):**
-  `tests/test_kde_windows.py` against `FakeRunner`:
+- **Tests, actual (adjusted from the plan quoted below during
+  implementation — see erratum for why file names changed):**
+  `tests/test_kde_windows.py` (orchestration, against `FakeRunner`) +
+  `tests/test_kde_script_templates.py` (pure `build_*_script` text
+  assertions, split out purely for the 250-line cap):
   1. `capture_placement` issues exactly
      `["qdbus6", "org.kde.KWin", "/Scripting", "...loadScript", <path>]`,
      `["qdbus6", ..., "...Script.run"]`, `"...unloadScript"`, plus reads
-     the journal back. Returns a list parsed from the journal's
-     `monlet-restore:` lines.
-  2. `restore_placement` issues the same loadScript/run/unload trio, and
-     the .js it writes contains the right `internalId`s and the right
-     target `output_name`.
-  3. `make_resize_handler`'s resize path now *calls* capture before
-     `backend.destroy()` and *calls* restore after the output poll
-     succeeds — tested via a fake `kwin_windows` module injected into
+     the journal back. Returns a list parsed from the journal's tagged
+     lines.
+  2. `restore_placement` issues the same loadScript/run/unload trio.
+  3. `make_resize_handler`'s resize path *calls* capture before
+     `backend.destroy()` and *calls* restore after `backend.create()`
+     returns — tested via a fake `kde_windows` module injected into
      `first_light_helpers` (same monkeypatch shape
      `test_first_light_run.py::test_web_server_is_started_exactly_once`
      already uses).
-  4. If `capture_placement` raises, the resize still proceeds
-     (warn-and-continue); if `restore_placement` raises, same.
+  4. If `capture_placement`/`restore_placement` raise or the external
+     commands fail, the resize still proceeds (warn-and-continue).
+  5. (Added in the erratum fix) both `build_*_script` outputs contain
+     `String(w.internalId)` — script-text-only assertions, explicitly
+     documented as unable to catch the underlying Qt type bug (see
+     erratum).
 - **Verification step (yours, not mine):** after the implementation
   is in, start `monlet on`, drag a window onto the virtual monitor,
   rotate the tablet. Before the fix the window snaps back to the
@@ -1508,3 +1516,80 @@ teardown was also exercised once and worked without incident.
   teardown note (`KWin tears the virtual output down on its own within
   ~1 second` — the window-reassign side of that same mechanism is what
   causes bug #2 in the first place).
+
+### Erratum (2026-08-11, same day): the QUuid gotcha — first live test moved nothing
+
+The first implementation of this decision shipped, `make check` passed
+at 326 tests, and the user's first live rotation test **still failed** —
+windows still snapped back to the primary, exactly as before the fix.
+This is a wrong-fact-on-disk correction per the working agreement: the
+decision above originally called `internalId` "a stable UUID string".
+It is not a string. Recorded here rather than silently rewritten above,
+so the next session can see both what was believed and what broke.
+
+- **Diagnosis, from real logs, not guesswork:**
+  `journalctl --user` showed two successful `monlet-cap-*` captures,
+  each correctly finding the one window on the virtual output
+  (`{b653370e-078c-43a4-9052-19905f0b7aea}`). `~/.local/state/monlet/
+  monlet.log` showed `resize complete` for both rotations. But there
+  were **zero** `monlet-restore:` lines anywhere, and zero warnings —
+  `restore_placement` ran to completion and did nothing, silently.
+- **Root cause:** `KWin::EffectWindow::internalId()` returns a
+  **`QUuid`** (confirmed via `libkwin.so.6` symbols —
+  `_ZNK4KWin14EffectWindow10internalIdEv`, `QUuid` registered as a
+  Qt metatype), not a JS string. KWin's script engine exposes it as a
+  QUuid wrapper object. So:
+  - `JSON.stringify({internalId: w.internalId})` — Qt coerces the
+    QUuid to its canonical string form during serialization. Capture's
+    journal output therefore looked completely correct.
+  - `IDS.indexOf(w.internalId)` — compares the live QUuid object
+    against the JS strings captured earlier via `===`. A QUuid is
+    never `===` to a string, so `indexOf` always returned `-1` and
+    every window was silently skipped. No exception, no log line —
+    the per-window `try/catch` never fired because nothing failed;
+    the comparison just never matched.
+  - **Why the spike didn't catch this:** the read-only spike only
+    logged `window.internalId` through `JSON.stringify`, which hid the
+    type — the same coercion that made capture's output look right
+    masked the type mismatch that broke restore. A spike that only
+    reads and logs cannot distinguish "is a string" from "coerces to a
+    string when logged".
+- **Why the test suite didn't catch this either — a real gap, not a
+  process failure:** every test against this code uses `FakeRunner`,
+  which replays canned Python strings for whatever `runner.run()`
+  would have returned. It never executes JS, so it cannot represent
+  "a value that is a QUuid inside KWin's engine but prints like a
+  string." This is a structural limit of the fake, not a missed test
+  case — no unit test written against `FakeRunner` could have caught
+  it. Stated here so a future session does not assume more test
+  coverage exists in this area than actually does.
+- **Fix:** `String(w.internalId)` on **both** sides — the capture
+  script now records `String(w.internalId)` explicitly instead of
+  relying on `JSON.stringify`'s implicit coercion, and the restore
+  script compares `IDS.indexOf(String(w.internalId))`. Both sides are
+  now string-vs-string by construction rather than by accident.
+- **Also added, because a second silent failure must not be possible
+  again:** both KWin scripts now log a summary line every run
+  (`captured=N/skipped=N` for capture; `matched=N moved=N already=N
+  errors=N` for restore), and `kde_windows.py` now logs
+  `logging.info` at the start of both `capture_placement` and
+  `restore_placement` (previously only failures were logged, which is
+  exactly why `monlet.log` had nothing to say when restore quietly
+  did nothing).
+- **File split, corrected from the original plan:** the tests-first
+  plan above named a single `tests/test_kwin_windows.py`. The actual
+  module is `kde_windows.py` (not `kwin_windows.py` — importing a name
+  containing `kwin` from outside `display/` trips `tests/test_leak.py`,
+  since `kwin` is in `KDE_STRINGS`). The script templates and their
+  pure-function tests were further split into
+  `kde_script_templates.py` / `tests/test_kde_script_templates.py`
+  purely to stay under the 250-line cap once summary logging was
+  added — same file-cap reasoning as `kde_windows.py`'s original split.
+- **What is STILL not verified:** `workspace.sendClientToScreen`'s
+  exact argument signature. The comparison fix means execution now
+  actually reaches the `sendClientToScreen` call (before, it never
+  did) — so if the signature is also wrong, the next live test will
+  fail loudly this time: a `monlet-restore: per-window error: ...`
+  line in `journalctl --user` naming the exact JS exception, rather
+  than silence. Bug #2 stays `[~]` until the user confirms windows
+  stay on the virtual monitor through a real rotation.
