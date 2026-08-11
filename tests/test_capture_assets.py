@@ -115,3 +115,38 @@ def test_client_url_urlencodes_a_password_with_special_characters():
     query = parse_qs(urlparse(url).query)
     assert query["password"] == [CHANGEME_with_special_chars]  # decoded back
     assert CHANGEME_with_special_chars not in url  # raw URL must be escaped
+
+
+def test_client_url_carries_the_quality_setting():
+    # config.quality (config.py) is 0-9 and matches noVNC's rfb.qualityLevel
+    # exactly (core/rfb.js:384). The URL is the only way the server-side
+    # config value reaches the browser-side noVNC client, so it must appear
+    # in the query string -- vnc_lite.html reads it via readQueryVariable.
+    url = assets.client_url(
+        host="127.0.0.1",
+        web_port=7842,
+        bridge_port=6080,
+        password=PLACEHOLDER_PASSWORD,
+        pin="0042",
+        quality=8,
+    )
+    query = parse_qs(urlparse(url).query)
+    assert query["quality"] == ["8"]
+
+
+def test_client_url_omits_quality_when_default_used():
+    # backwards-compat: when quality is not passed (every existing caller
+    # today), the query string must stay exactly as it was -- adding a
+    # new key with no value would change every existing URL's shape and
+    # break any byte-equality another test relies on. vnc_lite.html falls
+    # back to its own default (6) on absent param, which already matches
+    # config.py's default -- so omitting is safe and the right default.
+    url = assets.client_url(
+        host="127.0.0.1",
+        web_port=7842,
+        bridge_port=6080,
+        password=PLACEHOLDER_PASSWORD,
+        pin="0042",
+    )
+    query = parse_qs(urlparse(url).query)
+    assert "quality" not in query
